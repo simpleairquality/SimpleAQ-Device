@@ -22,6 +22,7 @@ echo i2c-dev >> "${ROOTFS_DIR}/etc/modules"
 # https://github.com/torfsen/python-systemd-tutorial is awesome.
 cp files/simpleaq.service "${ROOTFS_DIR}/etc/systemd/system"
 cp files/hostap_config.service "${ROOTFS_DIR}/etc/systemd/system"
+cp files/simpleaq_ble.service "${ROOTFS_DIR}/etc/systemd/system"
 cp files/wifi.nmconnection "${ROOTFS_DIR}/etc/NetworkManager/system-connections/"
 cp files/NetworkManager.conf "${ROOTFS_DIR}/etc/NetworkManager/NetworkManager.conf"
 cp files/chrony.conf "${ROOTFS_DIR}/etc/chrony/chrony.conf"
@@ -53,6 +54,9 @@ on_chroot << EOF
         chown root:root /etc/systemd/system/hostap_config.service
         chmod 644 /etc/systemd/system/hostap_config.service
         systemctl enable hostap_config
+        chown root:root /etc/systemd/system/simpleaq_ble.service
+        chmod 644 /etc/systemd/system/simpleaq_ble.service
+        systemctl enable simpleaq_ble
 
         chown root:root /usr/local/bin/wifi-watchdog.sh
         chmod 755 /usr/local/bin/wifi-watchdog.sh

@@ -1,0 +1,14 @@
+[Unit]
+Description=SimpleAQ Bluetooth setup
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+WorkingDirectory=/simpleaq
+EnvironmentFile=/etc/environment
+ExecStart=/usr/bin/python3 /simpleaq/ble_setup.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
