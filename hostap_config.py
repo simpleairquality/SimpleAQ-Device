@@ -4,13 +4,14 @@ import getmac
 import os
 import json
 import re
-import shlex
 import subprocess
 import sqlite3
 import logging
 from localstorage.localsqlite import LocalSqlite
 
 import netifaces as ni
+
+import settings_safety
 
 app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
@@ -184,8 +185,7 @@ def download():
   return Response(generate(db_conn, cursor), mimetype='application/x-ndjson')
 
 def get_psk(ssid, password):
-  cmd = f"wpa_passphrase {shlex.quote(ssid)} {shlex.quote(password)}"
-  psk_output = subprocess.check_output(cmd, shell=True, text=True)
+  psk_output = subprocess.check_output(['wpa_passphrase', ssid, password], text=True)
 
   # Extract the 'psk=' line that is *not* the commented passphrase
   psk_line = next(line for line in psk_output.splitlines() if line.strip().startswith("psk=") and not line.strip().startswith("#"))
@@ -195,6 +195,15 @@ def get_psk(ssid, password):
 
 @app.route('/update/', methods=('GET',))
 def update():
+  # Refuse the whole request, changing nothing, if any value could change the
+  # meaning of the files and commands it ends up in.  See settings_safety.py.
+  problems = settings_safety.update_problems(request.args)
+  if problems:
+    app.logger.warning('Refused settings: %s', ' '.join(problems))
+    response = make_response('Nothing was changed.\n\n' + '\n'.join(problems) + '\n', 400)
+    response.mimetype = 'text/plain'
+    return response
+
   new_local_wifi_psk = None
   
   new_local_wifi_network = request.args.get('local_wifi_network')
@@ -246,18 +255,14 @@ def update():
   # Update hostapd settings if requested.  It will be rebooted by SimpleAQ services.
   nm_connection_file = '/etc/NetworkManager/system-connections/simpleaq-ap.nmconnection'
 
+  # The values were checked above; they are written as they are, with no shell.
+  ap_values = {}
   if request.args.get('simpleaq_hostapd_name'):
-    os.system(r'sed -i "s/^ssid=.*/ssid={}/" {}'.format(
-        request.args.get('simpleaq_hostapd_name'),
-        nm_connection_file
-    ))
-
+    ap_values['ssid'] = request.args.get('simpleaq_hostapd_name')
   if request.args.get('simpleaq_hostapd_password') is not None:
-    os.system(r'sed -i "s/^psk=.*/psk={}/" {}'.format(
-        request.args.get('simpleaq_hostapd_password'),
-        nm_connection_file
-    ))
-    connection_updated = True
+    ap_values['psk'] = request.args.get('simpleaq_hostapd_password')
+  if ap_values:
+    settings_safety.set_keyfile_lines(nm_connection_file, ap_values)
 
   # Handle hidden SSID (0 = visible, 1 = hidden)
   hide_ssid = request.args.get('simpleaq_hostapd_hide_ssid', '0')
@@ -271,7 +276,8 @@ def update():
     os.system(r'sed -i "s/^hidden=.*/hidden=false/" {}'.format(nm_connection_file))
 
   # Schedule a Reboot.
-  os.system('touch {}'.format(os.getenv('reboot_status_file')))
+  with open(os.getenv('reboot_status_file'), 'a'):
+    pass
 
   # The user may never see this before the system restarts.
   return render_template('update.html')
