@@ -17,6 +17,15 @@ if [ "$_IP" ]; then
   printf "My IP address is %s\n" "$_IP"
 fi
 
+# Escapes a value for the replacement side of a sed "s/.../.../" command, so
+# that "/", "&" and "\\" in it are taken literally and nothing in it can end the
+# command or add flags to it (GNU sed's "e" flag runs a command as root).
+# hostap_config.py refuses such values; this also covers settings saved before
+# it did.
+sed_escape() {
+  printf '%s' "$1" | sed -e 's/[\/&]/\\&/g'
+}
+
 # Get HostAP settings from environment
 _SIMPLEAQ_HOSTAPD_NAME=$(grep "^simpleaq_hostapd_name=" /etc/environment | cut -c23-)
 _SIMPLEAQ_HOSTAPD_PASSWORD=$(grep "^simpleaq_hostapd_password=" /etc/environment | cut -c27-)
@@ -40,11 +49,11 @@ if [ "$_CURRENT_SSID" != "$_PI_SSID" ] || [ ! -z "$_SIMPLEAQ_HOSTAPD_PASSWORD" ]
   echo "Updating NetworkManager AP configuration..."
   
   # Update SSID
-  sed -i "s/^ssid=.*/ssid=$_PI_SSID/" "$_NM_CONNECTION"
+  sed -i "s/^ssid=.*/ssid=$(sed_escape "$_PI_SSID")/" "$_NM_CONNECTION"
   
   # Update password if provided
   if [ ! -z "$_SIMPLEAQ_HOSTAPD_PASSWORD" ]; then
-    sed -i "s/^psk=.*/psk=$_SIMPLEAQ_HOSTAPD_PASSWORD/" "$_NM_CONNECTION"
+    sed -i "s/^psk=.*/psk=$(sed_escape "$_SIMPLEAQ_HOSTAPD_PASSWORD")/" "$_NM_CONNECTION"
   fi
   
   # Update hidden SSID setting if provided
@@ -66,7 +75,7 @@ if [ "$_CURRENT_SSID" != "$_PI_SSID" ] || [ ! -z "$_SIMPLEAQ_HOSTAPD_PASSWORD" ]
   fi
   
   # Update environment file with new SSID
-  sed -i "s/^simpleaq_hostapd_name=.*/simpleaq_hostapd_name=$_PI_SSID/" /etc/environment
+  sed -i "s/^simpleaq_hostapd_name=.*/simpleaq_hostapd_name=$(sed_escape "$_PI_SSID")/" /etc/environment
   
   # Reload NetworkManager to pick up changes
   echo "SSID has changed from $_CURRENT_SSID to $_PI_SSID. Reloading NetworkManager..."

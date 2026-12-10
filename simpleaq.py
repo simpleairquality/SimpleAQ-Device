@@ -105,7 +105,7 @@ def detect_devices(env_file):
     os.environ['detected_devices'] = ','.join(sorted(detected_devices))
 
     # Restart the hostap service so that it reads correctly.
-    os.system('systemctl restart {}'.format(os.getenv('hostap_config_service')))
+    subprocess.run(['systemctl', 'restart', os.getenv('hostap_config_service')])
 
   # Let's make sure that if any priority devices were detected, they are listed first.
   device_objects = []
@@ -290,7 +290,7 @@ def main(args):
   # Now we've released all of the devices and finalized local storage.  It is safe to do a gracefull reboot.
   if do_reboot:
     logging.info("Detected request for graceful restart.  Restarting SimpleAQ services and hostapd now.")
-    os.system('systemctl restart {}'.format(os.getenv('hostap_config_service')))
+    subprocess.run(['systemctl', 'restart', os.getenv('hostap_config_service')])
     os.system('nmcli connection reload')
     # Check if SimpleAQ-AP is active and restart it
     os.system('nmcli connection show --active | grep -q "SimpleAQ-AP" && nmcli connection down SimpleAQ-AP && nmcli connection up SimpleAQ-AP || true')
