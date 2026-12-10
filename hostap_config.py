@@ -263,6 +263,20 @@ def hostap():
   response.mimetype = 'text/plain'
   return response
 
+@app.route('/debug/bluetooth/')
+def bluetooth():
+  result = subprocess.run(['journalctl', '-u', 'simpleaq_ble.service', '-u', 'bluetooth.service'], stdout=subprocess.PIPE)
+  response = make_response(result.stdout, 200)
+  response.mimetype = 'text/plain'
+  return response
+
+@app.route('/debug/wpa_supplicant/')
+def wpa_supplicant():
+  result = subprocess.run(['journalctl', '-u', 'wpa_supplicant.service'], stdout=subprocess.PIPE)
+  response = make_response(result.stdout, 200)
+  response.mimetype = 'text/plain'
+  return response
+
 @app.route('/debug/wifi-watchdog/')
 def wifi_watchdog():
   result = subprocess.run(['journalctl', '-t', 'wifi-watchdog'], stdout=subprocess.PIPE)
