@@ -122,10 +122,15 @@ EOF
 # This file also has firewall safeguards.
 cp files/rc.local "${ROOTFS_DIR}/etc/rc.local"
 
-# Disable firewall safeguards for debug builds.
+# Disable firewall safeguards for debug builds: the same rc.local without its
+# firewall lines, so the two cannot drift apart.
 if [ ${ENABLE_SSH} -eq 1 ]
 then
-        cp files/rc.local.debug "${ROOTFS_DIR}/etc/rc.local"
+        sed '/^# Don.t allow any connections/,/-j DROP$/d' files/rc.local > "${ROOTFS_DIR}/etc/rc.local"
+        if grep -q iptables "${ROOTFS_DIR}/etc/rc.local"; then
+                echo "rc.local for the debug build still has firewall rules"
+                exit 1
+        fi
 fi
 
 on_chroot << EOF
