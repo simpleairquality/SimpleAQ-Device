@@ -32,6 +32,8 @@ DEFAULT_SERVER = 'https://www.simpleaq.org/api/dataupload'
 WIFI_WAIT_SECONDS = 30
 INTERNET_HOST = 'www.simpleaq.org'
 MACHINE_ID_FILE = '/etc/machine-id'
+# The home wifi the image ships with (files/wifi.nmconnection), until one is set.
+PLACEHOLDER_SSID = 'your_wifi_name'
 MODEL_FILE = '/proc/device-tree/model'
 
 
@@ -179,6 +181,12 @@ class PiSystem:
       _run(['nmcli', 'connection', 'delete', TEST_CONNECTION])
 
   def _bring_up_wifi(self):
+    # A device never given a home wifi has only the placeholder network;
+    # asking NetworkManager for it would just set it searching (the wifi
+    # watchdog leaves it alone for the same reason).
+    ssid = _run(['nmcli', '-g', '802-11-wireless.ssid', 'connection', 'show', WIFI_CONNECTION]).stdout.strip()
+    if ssid in ('', PLACEHOLDER_SSID):
+      return
     # Not waited for: the wifi watchdog and autoconnect also see to it.
     subprocess.Popen(['nmcli', '--wait', '0', 'connection', 'up', WIFI_CONNECTION],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

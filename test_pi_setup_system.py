@@ -9,6 +9,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 
 import pi_setup_system as p
@@ -24,6 +25,11 @@ if name == 'wpa_passphrase':
   print('network={\n\tssid="%s"\n\t#psk="%s"\n\tpsk=%s\n}' % (args[0], args[1], 'ab' * 32))
 elif args[:4] == ['-g', 'NAME', 'connection', 'show']:
   print('Wifi\nSimpleAQ-AP' + ('\nSimpleAQ-Setup-Test' if os.path.exists(log + '.test-exists') else ''))
+elif args[:2] == ['-g', '802-11-wireless.ssid']:
+  print(open(log + '.ssid').read() if os.path.exists(log + '.ssid') else 'your_wifi_name')
+elif args[:2] == ['connection', 'modify'] and '802-11-wireless.ssid' in args:
+  with open(log + '.ssid', 'w') as f:
+    f.write(args[args.index('802-11-wireless.ssid') + 1])
 elif args[:2] == ['connection', 'add']:
   open(log + '.test-exists', 'w').close()
 elif args[:2] == ['connection', 'delete']:
@@ -95,6 +101,15 @@ class PiSystemTest(unittest.TestCase):
     with open(self.log) as f:
       return [json.loads(line) for line in f]
 
+  def wifi_brought_up(self):
+    # _bring_up_wifi does not wait for nmcli, so give it a moment.
+    up = ['nmcli', '--wait', '0', 'connection', 'up', 'Wifi']
+    for _ in range(50):
+      if up in self.commands():
+        return True
+      time.sleep(0.05)
+    return False
+
   def set_env(self, text):
     with open(self.env_file, 'w') as f:
       f.write(text.format(dir=self.dir))
@@ -144,6 +159,18 @@ class PiSystemTest(unittest.TestCase):
     self.assertIn(['nmcli', 'connection', 'delete', 'SimpleAQ-Setup-Test'], commands)
     self.assertFalse(os.path.exists(self.log + '.test-exists'))
 
+  def test_failed_wifi_brings_back_the_home_wifi(self):
+    with open(self.log + '.ssid', 'w') as f:
+      f.write('Old Network')
+    open(self.log + '.fail-up', 'w').close()
+    self.assertFalse(self.system.try_wifi('Home Network', 'wrong password'))
+    self.assertTrue(self.wifi_brought_up())
+
+  def test_failed_wifi_on_a_new_device_leaves_the_placeholder_alone(self):
+    open(self.log + '.fail-up', 'w').close()
+    self.assertFalse(self.system.try_wifi('Home Network', 'wrong password'))
+    self.assertFalse(self.wifi_brought_up())
+
   def test_save(self):
     os.chmod(self.env_file, 0o644)
     self.system.try_wifi('Home Network', 'correct horse')
@@ -163,6 +190,7 @@ class PiSystemTest(unittest.TestCase):
     self.assertTrue(os.path.exists(os.path.join(self.dir, 'reboot_status_file')))
     self.assertFalse(os.path.exists(self.log + '.test-exists'))
     self.assertEqual(os.stat(self.env_file).st_mode & 0o777, 0o644)   # still readable by every service
+    self.assertTrue(self.wifi_brought_up())
 
   def serve(self, code, body):
     FakeServer.answer = (code, body)
