@@ -122,15 +122,22 @@ class Service(dbus.service.Object):
 
 class Characteristic(dbus.service.Object):
   """One characteristic.  `read()` returns bytes; `write(data, offset)` takes
-  them.  Either may be None."""
+  them.  Either may be None.  With `notify`, a subscriber is sent the value
+  each time `changed()` is called.
 
-  def __init__(self, bus, service, uuid, read=None, write=None):
+  Writes are accepted with or without a response: the SimpleAQ app writes
+  without one, browsers with one."""
+
+  def __init__(self, bus, service, uuid, read=None, write=None, notify=False):
     self.path = '{}/char{}'.format(service.path, len(service.characteristics))
     self.service = service
     self.uuid = uuid
     self.read = read
     self.write = write
-    self.flags = (['read'] if read else []) + (['write'] if write else [])
+    self.notifying = False
+    self.flags = ((['read'] if read else []) +
+                  (['write', 'write-without-response'] if write else []) +
+                  (['notify'] if notify else []))
     super().__init__(bus, self.path)
     service.characteristics.append(self)
 
@@ -171,6 +178,28 @@ class Characteristic(dbus.service.Object):
       raise InProgress('an attempt is under way')
     except ValueError:
       raise InvalidValueLength()
+
+  @dbus.service.method(GATT_CHARACTERISTIC)
+  def StartNotify(self):
+    if 'notify' not in self.flags:
+      raise Failed('cannot notify')
+    self.notifying = True
+    self.changed()
+
+  @dbus.service.method(GATT_CHARACTERISTIC)
+  def StopNotify(self):
+    self.notifying = False
+
+  @dbus.service.signal(PROPERTIES, signature='sa{sv}as')
+  def PropertiesChanged(self, interface, changed, invalidated):
+    pass
+
+  def changed(self):
+    """Send the current value to a subscriber.  Call on the main loop."""
+    if self.notifying:
+      value = dbus.Array([dbus.Byte(b) for b in self.read()], signature='y')
+      self.PropertiesChanged(GATT_CHARACTERISTIC, {'Value': value}, dbus.Array([], signature='s'))
+    return False   # for GLib.idle_add: do not call again
 
 
 class Advertisement(dbus.service.Object):
@@ -230,7 +259,9 @@ def build(bus, setup):
   Characteristic(bus, service, DEVICE_ID_UUID,
                  read=lambda: system.current().device_id.encode('utf-8'),
                  write=writer(session.DEVICE_ID))
-  Characteristic(bus, service, STATUS_UUID, read=lambda: setup.read_status().encode('utf-8'))
+  status = Characteristic(bus, service, STATUS_UUID, read=lambda: setup.read_status().encode('utf-8'),
+                          notify=True)
+  setup.on_status = lambda value: GLib.idle_add(status.changed)
   Characteristic(bus, service, PROVISIONED_UUID,
                  read=lambda: b'1' if system.current().provisioned else b'0')
   Characteristic(bus, service, INFO_UUID, read=lambda: pi_setup_system.info_json(system).encode('utf-8'))

@@ -143,7 +143,9 @@ class SessionTest(unittest.TestCase):
     self.later = []
     self.background = []
     self.system = FakeSystem()
-    self.session = s.SetupSession(self.system, lambda seconds, f: self.later.append(f), self.background.append)
+    self.statuses = []
+    self.session = s.SetupSession(self.system, lambda seconds, f: self.later.append(f), self.background.append,
+                                  on_status=self.statuses.append)
 
   def run_pending(self):
     for f in self.later:
@@ -152,6 +154,13 @@ class SessionTest(unittest.TestCase):
     for f in self.background:
       f()
     self.background.clear()
+
+  def test_reports_each_status_change(self):
+    self.session.write(s.SSID, b'Home Network')
+    self.session.write(s.TOKEN, b'new-token')
+    self.assertEqual(self.statuses, [])
+    self.run_pending()
+    self.assertEqual(self.statuses, [s.CONNECTING, s.CONNECTED])
 
   def test_starts_once_ssid_and_token_are_written_whatever_the_order(self):
     self.session.write(s.TOKEN, b'new-token')

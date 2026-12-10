@@ -82,6 +82,13 @@ on_chroot << EOF
 EOF
 
 
+# Bluetooth is used only for setup, which is Bluetooth Low Energy.  Without
+# classic Bluetooth a phone cannot pick the wrong transport when it connects.
+on_chroot << EOF
+        sed -i 's/^#*ControllerMode *=.*/ControllerMode = le/' /etc/bluetooth/main.conf
+        grep -q '^ControllerMode = le' /etc/bluetooth/main.conf
+EOF
+
 cp files/gpsd "${ROOTFS_DIR}/etc/default/gpsd"
 
 # Also enable gpsd

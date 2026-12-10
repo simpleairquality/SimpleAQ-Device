@@ -23,19 +23,21 @@ their setup wifi, such as `SimpleAQ-1a2b`.
 | `b4250402-…` | Password | write | Its password, UTF-8.  Not written, or empty, for an open network. |
 | `b4250403-…` | Token | write | The SimpleAQ device's access token. |
 | `b4250404-…` | Device ID | read, write | Read: the SimpleAQ device ID the device reports as now (an ESP32 that was never set up reads as its hardware ID; a Raspberry Pi that was never set up reads as empty).  Write: the SimpleAQ device ID to report as. |
-| `b4250405-…` | Status | read | Where the last attempt got to, see below. |
+| `b4250405-…` | Status | read (Raspberry Pi: also notify) | Where the last attempt got to, see below. |
 | `b4250406-…` | Provisioned | read | `1` if the device already reports as a SimpleAQ device, else `0`. |
 | `b4250407-…` | Info | read | Raspberry Pi only: JSON such as `{"kind": "raspberry-pi", "model": "Raspberry Pi Zero W Rev 1.1", "firmware": "…", "setupWifi": "SimpleAQ-1a2b"}`.  A device without this characteristic is an ESP32. |
 | `b4250408-…` | Server | write | Raspberry Pi only: the address to upload to, such as `https://www.simpleaq.org/api/dataupload`.  Not written: the device keeps the one it has.  ESP32 devices always upload to www.simpleaq.org. |
 
-All UUIDs end in `-fb4b-4746-b2b0-93f0e61122c6`.
+All UUIDs end in `-fb4b-4746-b2b0-93f0e61122c6`.  A Raspberry Pi takes writes with or
+without a response; the SimpleAQ app writes without one, browsers with one.
 
 ## An attempt
 
 1. Write Device ID (optional), Server (optional, Raspberry Pi), SSID, Password
    (optional), then Token.  The attempt starts once both SSID and Token have
    been written; values written within the next 0.75 seconds are still taken.
-2. Read Status every second or two until it is one of the final values.
+2. Read Status every second or two until it is one of the final values.  On a
+   Raspberry Pi you can subscribe to Status instead; it is sent on every change.
 
 | Status | Meaning |
 |---|---|

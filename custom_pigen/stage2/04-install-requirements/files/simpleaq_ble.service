@@ -6,6 +6,7 @@ Wants=bluetooth.service
 [Service]
 WorkingDirectory=/simpleaq
 EnvironmentFile=/etc/environment
+ExecStartPre=-/usr/sbin/rfkill unblock bluetooth
 ExecStart=/usr/bin/python3 /simpleaq/ble_setup.py
 Restart=always
 RestartSec=10

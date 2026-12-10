@@ -146,14 +146,16 @@ class SetupSession:
 
   `call_later(seconds, function)` runs `function` later on the caller's
   thread (GLib.timeout_add on a device); `run_in_background(function)` runs it
-  on another thread, since an attempt takes up to a minute.
+  on another thread, since an attempt takes up to a minute.  `on_status(status)`
+  is called whenever the status changes, on whichever thread changed it.
   """
 
-  def __init__(self, system, call_later, run_in_background, log=None):
+  def __init__(self, system, call_later, run_in_background, log=None, on_status=None):
     self.system = system
     self.call_later = call_later
     self.run_in_background = run_in_background
     self.log = log or (lambda message: None)
+    self.on_status = on_status or (lambda status: None)
     self.status = IDLE
     self.busy = False
     self.lock = threading.Lock()
@@ -187,6 +189,7 @@ class SetupSession:
       self._clear()
       self.busy = True
       self.status = CONNECTING
+    self.on_status(CONNECTING)
     self.run_in_background(lambda: self._attempt(received))
     return False   # for GLib: do not call again
 
@@ -209,6 +212,7 @@ class SetupSession:
         self.status = status
         self.busy = False
       self.log('Bluetooth setup attempt ended: ' + status)
+      self.on_status(status)
 
   def disconnected(self):
     """The phone or computer went away: forget what it wrote, unless an
