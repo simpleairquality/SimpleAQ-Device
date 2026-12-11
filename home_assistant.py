@@ -261,6 +261,7 @@ class HomeAssistantMqtt(object):
     self.expire_after = max(5 * int(interval_sec or 60), 300)
     self.client_factory = client_factory
     self.client = None
+    self.address = None         # host:port, for the log
     self.connected = False
     self.configs = {}           # object id -> (topic, payload), every reading seen
     self.lock = threading.Lock()
@@ -402,6 +403,11 @@ class HomeAssistantMqtt(object):
     if getattr(reason_code, 'is_failure', False):
       self._log_failure('Lost the MQTT broker for Home Assistant: %s', reason_code)
 
+  def _on_connect_fail(self, client, userdata):
+    # No connection at all (a wrong address, the broker down, no route): paho
+    # calls this, not on_connect, each time it tries.
+    self._log_failure('Could not reach the MQTT broker for Home Assistant at %s.', self.address)
+
   def _on_message(self, client, userdata, message):
     # Home Assistant says "online" here when it starts: announce everything again,
     # in case its broker didn't keep the retained discovery messages.
@@ -423,7 +429,9 @@ class HomeAssistantMqtt(object):
       client.will_set(self.availability_topic, 'offline', qos=1, retain=True)
       client.reconnect_delay_set(min_delay=1, max_delay=120)
       client.max_queued_messages_set(100)
+      self.address = '%s:%s' % (self.settings.host, self.settings.port)
       client.on_connect = self._on_connect
+      client.on_connect_fail = self._on_connect_fail
       client.on_disconnect = self._on_disconnect
       client.on_message = self._on_message
       client.connect_async(self.settings.host, self.settings.port, keepalive=60)

@@ -337,6 +337,16 @@ class PublishingTest(unittest.TestCase):
         ha.offer(row('SEN5X', 'pm2.5_ug_m3', value))
     self.assertEqual(len(logs.output), 1)   # not once per reading
 
+  def test_a_broker_that_cannot_be_reached_is_logged_once(self):
+    ha, clients = make(port=1884)
+    ha.start()
+    self.assertEqual(clients[0].on_connect_fail, ha._on_connect_fail)
+    with self.assertLogs('home_assistant', level='WARNING') as logs:
+      for _ in range(5):
+        clients[0].on_connect_fail(clients[0], None)
+    self.assertEqual(len(logs.output), 1)   # not once per try
+    self.assertIn('Could not reach the MQTT broker for Home Assistant at ha.local:1884.', logs.output[0])
+
   def test_a_client_that_cannot_be_made_turns_it_off(self):
     def factory(client_id):
       raise ImportError('No module named paho')
@@ -603,13 +613,19 @@ class PahoTest(unittest.TestCase):
 
   def test_no_broker_never_holds_up_the_sensors(self):
     ha = self.make(free_port())   # nothing listens there
-    ha.start()
     try:
-      started = time.time()
-      for value in range(500):
-        ha.offer(row('SEN5X', 'pm2.5_ug_m3', value))
-      self.assertLess(time.time() - started, 0.5)
-      self.assertFalse(ha.connected)
+      with self.assertLogs('home_assistant', level='WARNING') as logs:
+        ha.start()
+        started = time.time()
+        for value in range(500):
+          ha.offer(row('SEN5X', 'pm2.5_ug_m3', value))
+        self.assertLess(time.time() - started, 0.5)
+        self.assertFalse(ha.connected)
+        # paho's own thread finds nothing there, and that is logged.
+        deadline = time.time() + 10
+        while not logs.output and time.time() < deadline:
+          time.sleep(0.05)
+      self.assertIn('Could not reach the MQTT broker', logs.output[0])
     finally:
       started = time.time()
       ha.stop()
