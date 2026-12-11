@@ -213,5 +213,43 @@ class PiSystemTest(unittest.TestCase):
     self.assertEqual(self.system.check_with_simpleaq('d', 'new-token'), -1)
 
 
+class PairingKindTest(unittest.TestCase):
+
+  ADAPTER = 'B8:27:EB:00:00:01'
+  DEVICE = 'AA:BB:CC:00:00:02'
+
+  def setUp(self):
+    self.root = tempfile.mkdtemp()
+    self.addCleanup(shutil.rmtree, self.root)
+
+  def stored(self, text):
+    folder = os.path.join(self.root, self.ADAPTER, self.DEVICE)
+    os.makedirs(folder)
+    with open(os.path.join(folder, 'info'), 'w') as f:
+      f.write(text)
+
+  def kind(self):
+    return p.bluetooth_pairing_kind(self.ADAPTER.lower(), self.DEVICE.lower(), root=self.root)
+
+  def test_secure_connections(self):
+    self.stored('[General]\nName=Phone\n\n[LongTermKey]\nKey=00\nAuthenticated=2\nEncSize=16\n')
+    self.assertEqual(self.kind(), 'LE Secure Connections')
+
+  def test_legacy_pairing(self):
+    self.stored('[LongTermKey]\nKey=00\nAuthenticated=0\n\n[PeripheralLongTermKey]\nKey=01\nAuthenticated=0\n')
+    self.assertTrue(self.kind().startswith('legacy pairing'))
+
+  def test_legacy_key_under_the_old_name(self):
+    self.stored('[SlaveLongTermKey]\nKey=01\nAuthenticated=0\n')
+    self.assertTrue(self.kind().startswith('legacy pairing'))
+
+  def test_no_key(self):
+    self.stored('[General]\nName=Phone\n')
+    self.assertEqual(self.kind(), 'not recorded (no long-term key)')
+
+  def test_not_bonded(self):
+    self.assertEqual(self.kind(), 'not recorded (no stored key)')
+
+
 if __name__ == '__main__':
   unittest.main()

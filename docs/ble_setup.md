@@ -74,6 +74,28 @@ refuses (`LOCKED`).
 
 ## Security
 
-Bluetooth writes are not encrypted, so the wifi password can be overheard by a
-nearby listener while it is sent, as with the setup wifi.  Ownership is
-enforced as above.
+**Raspberry Pi:** the characteristics that take values (SSID, Password, Token,
+Device ID, Server) accept writes only over an encrypted link.  A write with a
+response on a link that isn't encrypted is refused with "insufficient
+encryption"; the phone or computer then pairs and sends it again.  Expect the
+phone or computer to ask whether to pair with the device; the Pi accepts
+without anyone at it ("just works").  A write without a response is dropped
+until the link is encrypted, so a client should write with responses, at least
+until it has paired.  Reading is open.
+
+With LE Secure Connections, which phones and computers with Bluetooth 4.2 or
+later use, "just works" pairing keeps the link private from a listener.
+Older ones fall back to legacy pairing, which a listener present while they
+pair can break.  Neither proves to the phone that it is talking to the right
+device: the Pi has no screen to show a code on.  The Pi logs how each phone or
+computer paired (`Paired: LE Secure Connections`) in its Bluetooth log, shown
+at `/debug/bluetooth/` on the settings page.
+
+The pairing is kept on both sides.  After the Pi's card is rewritten, a phone
+or computer that paired with it before may need to forget the device before it
+can pair again.
+
+**ESP32:** writes are not encrypted yet, so the wifi password can be overheard
+by a nearby listener while it is sent.
+
+On both, ownership is enforced as above.

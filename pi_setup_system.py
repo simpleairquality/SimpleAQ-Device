@@ -10,6 +10,7 @@ profile is only changed once the network has been joined and the sender has
 shown they own the device.
 """
 
+import configparser
 import json
 import logging
 import os
@@ -198,3 +199,35 @@ def env_file():
 
 def info_json(system):
   return json.dumps(system.info(), separators=(',', ':'))
+
+
+# BlueZ's key types for a Bluetooth Low Energy long-term key (the
+# "Authenticated" value stored with it).
+_LTK_KINDS = {
+    '0': 'legacy pairing (a listener present while pairing could recover the key)',
+    '1': 'legacy pairing, authenticated',
+    '2': 'LE Secure Connections',
+    '3': 'LE Secure Connections, authenticated',
+}
+
+
+def bluetooth_pairing_kind(adapter_address, device_address, root='/var/lib/bluetooth'):
+  """How a phone or computer paired with this Pi, from the key bluetoothd stored.
+
+  LE Secure Connections keeps the link private from a listener even with
+  "just works" pairing; legacy pairing does not.  A device that paired without
+  bonding leaves no key, and then nothing can be said."""
+  path = os.path.join(root, adapter_address.upper(), device_address.upper(), 'info')
+  info = configparser.ConfigParser(interpolation=None, strict=False)
+  try:
+    with open(path) as f:
+      info.read_file(f)
+  except (OSError, configparser.Error):
+    return 'not recorded (no stored key)'
+  # Secure Connections leaves one key; legacy pairing also stores the Pi's own
+  # key, under a name that changed in BlueZ 5.62.
+  for section in ('LongTermKey', 'PeripheralLongTermKey', 'SlaveLongTermKey'):
+    if info.has_option(section, 'Authenticated'):
+      value = info.get(section, 'Authenticated').strip()
+      return _LTK_KINDS.get(value, 'unknown key type ' + value)
+  return 'not recorded (no long-term key)'
