@@ -17,6 +17,10 @@ from wifi_settings import get_psk, set_wifi_credentials
 app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
 
+# The web server logs each request line, query string and all, and anyone on the
+# setup wifi can read that log at /debug/hostap/.
+logging.getLogger('werkzeug').addFilter(settings_safety.QueryStringFilter())
+
 def get_mac(interface='wlan0'):
   return ni.ifaddresses(interface)[ni.AF_LINK][0]['addr']
 
@@ -61,14 +65,16 @@ def main():
       warn_message=warn_message,
       num_data_points=num_data_points,
       local_wifi_network=local_ssid,
-      local_wifi_password=local_psk,
+      # Never the saved secrets themselves: anyone who joins the setup wifi can
+      # read this page.  See settings_safety.SAVED.
+      local_wifi_password=settings_safety.shown(local_psk),
       endpoint_type_simpleaq="selected" if os.getenv('endpoint_type') == "SIMPLEAQ" else "",
       endpoint_type_influxdb="selected" if os.getenv('endpoint_type') == "INFLUXDB" else "",
       influx_options_disabled="" if os.getenv('endpoint_type') == "INFLUXDB" else "disabled",
       simpleaq_logo='static/simpleaq_logo.png',
       influx_org=os.getenv('influx_org'),
       influx_bucket=os.getenv('influx_bucket'),
-      influx_token=os.getenv('influx_token'),
+      influx_token=settings_safety.shown(os.getenv('influx_token'), settings_safety.TOKEN_PLACEHOLDERS),
       influx_server=os.getenv('influx_server'),
       simpleaq_interval=os.getenv('simpleaq_interval'),
       simpleaq_hostapd_name=os.getenv('simpleaq_hostapd_name'),
@@ -130,11 +136,15 @@ def download():
 
   return Response(generate(db_conn, cursor), mimetype='application/x-ndjson')
 
-@app.route('/update/', methods=('GET',))
+@app.route('/update/', methods=('GET', 'POST'))
 def update():
+  # The settings page posts its form, so the secrets aren't in the address.
+  # GET stays for the website's guided setup and the SimpleAQ app.
+  params = request.form if request.method == 'POST' else request.args
+
   # Refuse the whole request, changing nothing, if any value could change the
   # meaning of the files and commands it ends up in.  See settings_safety.py.
-  problems = settings_safety.update_problems(request.args)
+  problems = settings_safety.update_problems(params)
   if problems:
     app.logger.warning('Refused settings: %s', ' '.join(problems))
     response = make_response('Nothing was changed.\n\n' + '\n'.join(problems) + '\n', 400)
@@ -143,14 +153,18 @@ def update():
 
   new_local_wifi_psk = None
   
-  new_local_wifi_network = request.args.get('local_wifi_network')
-  new_local_wifi_password = request.args.get('local_wifi_password')
-  original_local_wifi_network = request.args.get('original_local_wifi_network')
-  original_local_wifi_password = request.args.get('original_local_wifi_password')
+  new_local_wifi_network = params.get('local_wifi_network')
+  new_local_wifi_password = params.get('local_wifi_password')
+  original_local_wifi_network = params.get('original_local_wifi_network')
+  original_local_wifi_password = params.get('original_local_wifi_password')
 
   # Check if WiFi settings changed
   wifi_changed = (new_local_wifi_network != original_local_wifi_network or
                   new_local_wifi_password != original_local_wifi_password)
+  if new_local_wifi_password == settings_safety.SAVED:
+    # The page's stand-in for the saved password, sent back as it was, on the
+    # same network (update_problems refuses it with a new one): keep it.
+    wifi_changed = False
 
   if wifi_changed and new_local_wifi_network:
     if new_local_wifi_password == '':
@@ -178,15 +192,16 @@ def update():
   no_quote_keys = ['simpleaq_hostapd_name', 'simpleaq_hostapd_password']
 
   for key in keys:
-    if key in request.args.keys():
-      dotenv.set_key(os.getenv('env_file'), key, request.args.get(key),
+    # SAVED is the page's stand-in for the saved token: keep that.
+    if key in params.keys() and params.get(key) != settings_safety.SAVED:
+      dotenv.set_key(os.getenv('env_file'), key, params.get(key),
                      quote_mode='never' if key in no_quote_keys else 'always')
 
   # Checkbox needs to be handled separately.
   dotenv.set_key(
       os.getenv('env_file'),
       'simpleaq_hostapd_hide_ssid',
-      request.args.get('simpleaq_hostapd_hide_ssid', '0'),
+      params.get('simpleaq_hostapd_hide_ssid', '0'),
       quote_mode='never')
 
   # Update hostapd settings if requested.  It will be rebooted by SimpleAQ services.
@@ -194,15 +209,15 @@ def update():
 
   # The values were checked above; they are written as they are, with no shell.
   ap_values = {}
-  if request.args.get('simpleaq_hostapd_name'):
-    ap_values['ssid'] = request.args.get('simpleaq_hostapd_name')
-  if request.args.get('simpleaq_hostapd_password') is not None:
-    ap_values['psk'] = request.args.get('simpleaq_hostapd_password')
+  if params.get('simpleaq_hostapd_name'):
+    ap_values['ssid'] = params.get('simpleaq_hostapd_name')
+  if params.get('simpleaq_hostapd_password') is not None:
+    ap_values['psk'] = params.get('simpleaq_hostapd_password')
   if ap_values:
     settings_safety.set_keyfile_lines(nm_connection_file, ap_values)
 
   # Handle hidden SSID (0 = visible, 1 = hidden)
-  hide_ssid = request.args.get('simpleaq_hostapd_hide_ssid', '0')
+  hide_ssid = params.get('simpleaq_hostapd_hide_ssid', '0')
   if hide_ssid == '1':
     # Set to hidden=true or add if doesn't exist
     os.system(r'grep -q "^hidden=" {} && sed -i "s/^hidden=.*/hidden=true/" {} || sed -i "/^\[wifi\]/a hidden=true" {}'.format(

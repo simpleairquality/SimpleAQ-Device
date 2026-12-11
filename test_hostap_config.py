@@ -1,0 +1,125 @@
+"""Tests for the settings page (hostap_config.py) and what it does with the
+saved secrets.  Run with: python3 -m unittest test_hostap_config
+
+They need Flask and the other libraries hostap_config.py imports, and are
+skipped without them.  Nothing on the computer running them is changed: the
+wifi profile, the environment file and the shell are stood in for.
+"""
+
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+import settings_safety
+from settings_safety import SAVED
+
+try:
+  import dotenv
+  import hostap_config
+  HAVE_FLASK = True
+except ImportError:
+  HAVE_FLASK = False
+
+WIFI_PASSWORD = 'hunter2-hunter2'
+TOKEN = 'tok-0123456789abcdef'
+
+
+@unittest.skipUnless(HAVE_FLASK, 'Flask and the settings page libraries are not installed')
+class SettingsPageTest(unittest.TestCase):
+
+  def setUp(self):
+    self.directory = tempfile.TemporaryDirectory()
+    self.addCleanup(self.directory.cleanup)
+    self.env_file = os.path.join(self.directory.name, 'environment')
+    with open(self.env_file, 'w') as f:
+      f.write("endpoint_type='SIMPLEAQ'\ninflux_bucket='device-1'\ninflux_token='{}'\n".format(TOKEN))
+    environment = {
+        'env_file': self.env_file,
+        'sqlite_db_path': os.path.join(self.directory.name, 'data', 'simpleaq.db'),
+        'reboot_status_file': os.path.join(self.directory.name, 'reboot'),
+        'endpoint_type': 'SIMPLEAQ',
+        'influx_bucket': 'device-1',
+        'influx_token': TOKEN,
+    }
+    self.wifi = {'802-11-wireless.ssid': 'Home', '802-11-wireless-security.psk': WIFI_PASSWORD}
+    self.wifi_set = []
+    for patcher in [
+        mock.patch.dict(os.environ, environment),
+        mock.patch.object(hostap_config, 'get_wifi_field', side_effect=lambda field: self.wifi[field]),
+        mock.patch.object(hostap_config, 'get_mac', return_value='00:00:00:00:00:00'),
+        mock.patch.object(hostap_config, 'set_wifi_credentials',
+                          side_effect=lambda network, psk: self.wifi_set.append((network, psk))),
+        mock.patch.object(hostap_config, 'get_psk', side_effect=lambda network, password: 'psk:' + password),
+        mock.patch.object(hostap_config.settings_safety, 'set_keyfile_lines'),
+        mock.patch.object(hostap_config.os, 'system', return_value=0)]:
+      patcher.start()
+      self.addCleanup(patcher.stop)
+    self.client = hostap_config.app.test_client()
+
+  def page(self):
+    return self.client.get('/').get_data(as_text=True)
+
+  def stored(self):
+    return dotenv.dotenv_values(self.env_file)
+
+  def form(self, **changes):
+    """What the page's form sends when submitted with `changes` typed in."""
+    values = {
+        'original_local_wifi_network': 'Home', 'local_wifi_network': 'Home',
+        'original_local_wifi_password': SAVED, 'local_wifi_password': SAVED,
+        'endpoint_type': 'SIMPLEAQ', 'influx_bucket': 'device-1', 'influx_token': SAVED,
+    }
+    values.update(changes)
+    return values
+
+  def test_the_page_never_shows_the_saved_secrets(self):
+    page = self.page()
+    self.assertNotIn(WIFI_PASSWORD, page)
+    self.assertNotIn(TOKEN, page)
+    self.assertIn('name="local_wifi_password" type="password" value="{}"'.format(SAVED), page)
+    self.assertIn('name="influx_token" type="password" value="{}"'.format(SAVED), page)
+    self.assertIn('value="device-1"', page)   # the device ID stays: the app reads it
+    self.assertIn('<form method="post" action="/update/">', page)
+
+  def test_a_device_not_set_up_shows_its_placeholder(self):
+    with mock.patch.dict(os.environ, {'influx_token': 'YOUR_TOKEN_HERE'}):
+      self.assertIn('value="YOUR_TOKEN_HERE"', self.page())
+
+  def test_the_form_sent_back_unchanged_keeps_everything(self):
+    response = self.client.post('/update/', data=self.form())
+    self.assertEqual(response.status_code, 200)
+    self.assertEqual(self.wifi_set, [])
+    self.assertEqual(self.stored()['influx_token'], TOKEN)
+
+  def test_new_values_typed_in_replace_them(self):
+    self.client.post('/update/', data=self.form(local_wifi_password='a-new-password', influx_token='tok-new'))
+    self.assertEqual(self.wifi_set, [('Home', 'psk:a-new-password')])
+    self.assertEqual(self.stored()['influx_token'], 'tok-new')
+
+  def test_a_new_network_without_its_password_is_refused(self):
+    response = self.client.post('/update/', data=self.form(local_wifi_network='Other'))
+    self.assertEqual(response.status_code, 400)
+    self.assertEqual(self.wifi_set, [])
+
+  def test_the_websites_and_apps_get_request_still_works(self):
+    # What www.simpleaq.org's guided setup and the SimpleAQ app send.
+    response = self.client.get('/update/', query_string={
+        'local_wifi_network': 'Home', 'local_wifi_password': 'from-the-site',
+        'original_local_wifi_network': '', 'original_local_wifi_password': '',
+        'endpoint_type': 'SIMPLEAQ', 'influx_bucket': 'device-2', 'influx_token': 'tok-site',
+        'influx_server': 'https://www.simpleaq.org/api/dataupload'})
+    self.assertEqual(response.status_code, 200)
+    self.assertEqual(self.wifi_set, [('Home', 'psk:from-the-site')])
+    self.assertEqual((self.stored()['influx_bucket'], self.stored()['influx_token']), ('device-2', 'tok-site'))
+
+  def test_the_request_log_leaves_out_the_query_string(self):
+    with self.assertLogs('werkzeug', level='INFO') as logs:
+      import logging
+      logging.getLogger('werkzeug').info('%s - - "%s" %s %s', '192.168.4.20',
+                                         'GET /update/?local_wifi_password=from-the-site HTTP/1.1', 200, '-')
+    self.assertNotIn('from-the-site', '\n'.join(logs.output))
+
+
+if __name__ == '__main__':
+  unittest.main()
