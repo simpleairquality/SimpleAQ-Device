@@ -1,5 +1,6 @@
 """Tests for settings_safety.py.  Run with: python3 -m unittest test_settings_safety"""
 
+import logging
 import os
 import stat
 import tempfile
@@ -140,6 +141,61 @@ class SetKeyfileLinesTest(unittest.TestCase):
     settings_safety.set_keyfile_lines(self.path, {'ssid': 'a&b\\1/e', 'psk': '$(reboot)'})
     self.assertIn('\nssid=a&b\\1/e\n', self.read())
     self.assertIn('\npsk=$(reboot)\n', self.read())
+
+
+class SavedSecretsTest(unittest.TestCase):
+
+  def test_a_saved_secret_is_never_shown(self):
+    self.assertEqual(settings_safety.shown('hunter22'), settings_safety.SAVED)
+    self.assertEqual(settings_safety.shown('abcdef0123', settings_safety.TOKEN_PLACEHOLDERS),
+                     settings_safety.SAVED)
+
+  def test_nothing_saved_shows_nothing(self):
+    self.assertEqual(settings_safety.shown(''), '')
+    self.assertEqual(settings_safety.shown(None), '')
+
+  def test_token_placeholders_are_shown_as_they_are(self):
+    # The SimpleAQ app reads these as "not set up yet".
+    for value in ('YOUR_TOKEN_HERE', 'None', ''):
+      self.assertEqual(settings_safety.shown(value, settings_safety.TOKEN_PLACEHOLDERS), value)
+
+  def test_the_page_sent_back_unchanged_passes(self):
+    form = with_changes(local_wifi_password=settings_safety.SAVED,
+                        original_local_wifi_password=settings_safety.SAVED,
+                        influx_token=settings_safety.SAVED)
+    self.assertEqual(settings_safety.update_problems(form), [])
+
+  def test_a_new_network_needs_its_password_typed(self):
+    form = with_changes(local_wifi_network='Other Network',
+                        local_wifi_password=settings_safety.SAVED,
+                        original_local_wifi_password=settings_safety.SAVED)
+    self.assertEqual(settings_safety.update_problems(form),
+                     ['Type the wifi password again when changing the wifi network.'])
+
+  def test_the_stand_in_is_not_a_possible_wifi_password(self):
+    # WPA passwords are printable ASCII.
+    self.assertFalse(settings_safety.SAVED.isascii())
+
+
+class QueryStringFilterTest(unittest.TestCase):
+
+  def record(self, msg, *args):
+    return logging.LogRecord('werkzeug', logging.INFO, __file__, 1, msg, args, None)
+
+  def test_request_lines_lose_their_query_string(self):
+    record = self.record('%s - - "%s" %s %s', '192.168.4.20',
+                         'GET /update/?local_wifi_network=Home&local_wifi_password=hunter22&influx_token=abc HTTP/1.1',
+                         200, '-')
+    self.assertTrue(settings_safety.QueryStringFilter().filter(record))
+    message = record.getMessage()
+    self.assertNotIn('hunter22', message)
+    self.assertNotIn('abc', message)
+    self.assertEqual(message, '192.168.4.20 - - "GET /update/?(left out) HTTP/1.1" 200 -')
+
+  def test_other_lines_are_left_alone(self):
+    record = self.record('"%s" %s %s', 'GET /debug/hostap/ HTTP/1.1', 200, '-')
+    settings_safety.QueryStringFilter().filter(record)
+    self.assertEqual(record.getMessage(), '"GET /debug/hostap/ HTTP/1.1" 200 -')
 
 
 if __name__ == '__main__':
