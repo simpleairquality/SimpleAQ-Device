@@ -38,6 +38,19 @@ I2C_BUS_RE = re.compile(r'/dev/i2c-[0-9]{1,3}')
 
 CONTROL_CHARACTERS_RE = re.compile(r'[\x00-\x1f\x7f]')
 
+# Home Assistant's MQTT broker (see home_assistant.py): a host name or an IPv4
+# or IPv6 address, or nothing, which turns the reporting off.
+MQTT_HOST_RE = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|(?=[0-9A-Fa-f:.]{2,45}$)[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*')
+
+# Where Home Assistant listens for discovery: topic levels, no wildcards.
+DISCOVERY_PREFIX_RE = re.compile(r'[A-Za-z0-9_-]{1,32}(?:/[A-Za-z0-9_-]{1,32}){0,3}')
+
+# The broker's user name and password are written to /etc/environment quoted,
+# and read back by python-dotenv and by systemd.  Those two disagree about a
+# quote or backslash inside quotes, and python-dotenv expands "${...}".
+MQTT_CREDENTIAL_KEYS = ('mqtt_username', 'mqtt_password')
+MQTT_CREDENTIAL_BAD_RE = re.compile(r"['\\]|\$\{")
+
 # What the settings page shows in place of a saved secret: the home wifi
 # password and the device token.  When it comes back in a request, the saved
 # value is kept.  "\u2022" can't be part of a WPA password (printable ASCII only)
@@ -118,6 +131,30 @@ def update_problems(args):
   i2c_bus = args.get('i2c_bus')
   if i2c_bus is not None and not I2C_BUS_RE.fullmatch(i2c_bus):
     problems.append('"i2c_bus" must be a device path such as /dev/i2c-1.')
+
+  mqtt_host = args.get('mqtt_host')
+  if mqtt_host and not MQTT_HOST_RE.fullmatch(mqtt_host):
+    problems.append('The MQTT broker must be a host name or an IP address.')
+
+  mqtt_port = args.get('mqtt_port')
+  if mqtt_port and not (re.fullmatch(r'[0-9]{1,5}', mqtt_port) and 1 <= int(mqtt_port) <= 65535):
+    problems.append('The MQTT port must be a number from 1 to 65535, or empty for the usual one.')
+
+  mqtt_tls = args.get('mqtt_tls')
+  if mqtt_tls is not None and mqtt_tls not in ('0', '1'):
+    problems.append('"mqtt_tls" must be 0 or 1.')
+
+  prefix = args.get('homeassistant_discovery_prefix')
+  if prefix and not DISCOVERY_PREFIX_RE.fullmatch(prefix):
+    problems.append('The Home Assistant discovery prefix must be letters, digits, "_" or "-", '
+                    'in up to four parts separated by "/".')
+
+  for key in MQTT_CREDENTIAL_KEYS:
+    value = args.get(key)
+    if value and (MQTT_CREDENTIAL_BAD_RE.search(value) or len(value) > 128):
+      problems.append('The MQTT user name and password must be at most 128 characters, '
+                      'without \' or \\ or "${".')
+      break
 
   return problems
 
