@@ -95,6 +95,39 @@
   <td><input name="i2c_bus" type="text" value="{{i2c_bus}}" size="42"/></td>
 </tr>
 <tr>
+<td colspan=2>Home Assistant (MQTT), as well as the server above. Leave the broker empty to turn it off.</td>
+</tr>
+<tr>
+  <td>MQTT Broker</td>
+  <td><input name="mqtt_host" type="text" value="{{mqtt_host}}" size="42" placeholder="e.g. homeassistant.local"/></td>
+</tr>
+<tr>
+  <td>MQTT Port</td>
+  <td><input name="mqtt_port" type="number" value="{{mqtt_port}}" size="42" placeholder="1883, or 8883 with TLS"/></td>
+</tr>
+<tr>
+  <td>MQTT User Name</td>
+  <td><input name="mqtt_username" type="text" value="{{mqtt_username}}" size="42" autocomplete="off"/></td>
+</tr>
+<tr>
+  <td>MQTT Password</td>
+  <td><input name="mqtt_password" type="password" value="" size="42" autocomplete="new-password"
+             placeholder="{{ 'Saved. Type a new one to change it.' if mqtt_password_set else 'Not set' }}"/></td>
+</tr>
+<tr>
+  <td>MQTT TLS</td>
+  <td>
+    <select name="mqtt_tls">
+      <option value="0">Off</option>
+      <option value="1" {{mqtt_tls_on}}>On</option>
+    </select>
+  </td>
+</tr>
+<tr>
+  <td>Home Assistant Discovery Prefix</td>
+  <td><input name="homeassistant_discovery_prefix" type="text" value="{{homeassistant_discovery_prefix}}" size="42" placeholder="homeassistant"/></td>
+</tr>
+<tr>
   <td><button type="submit">Submit Changes and Reboot</button></td>
   <td><button type="reset">Reset Changes</button></td>
 </tr>

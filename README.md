@@ -177,6 +177,39 @@ influx_server=http://HOST.IP.ADDRESS.HERE:8086
 
 If everything is configured correctly and the device has network connectivity, your device should be auto-configured on boot and automatically start sending readings to InfluxDB.
 
+## Reporting to Home Assistant
+
+A device can also send its readings to [Home Assistant](https://www.home-assistant.io/), over MQTT. This is in addition to SimpleAQ or InfluxDB, not instead of it. Home Assistant needs an MQTT broker, for example its Mosquitto add-on, and its MQTT integration.
+
+To set it up:
+- **Settings page:** join the device's setup wifi and fill in the Home Assistant (MQTT) rows of the settings page.
+- **Card:** alternatively, set these in `/etc/environment` on the card:
+  ```
+  mqtt_host=homeassistant.local
+  mqtt_port=1883
+  mqtt_username=simpleaq
+  mqtt_password=the broker user's password
+  mqtt_tls=0
+  homeassistant_discovery_prefix=homeassistant
+  ```
+  Only `mqtt_host` is required, and leaving it empty turns this off. The port defaults to 1883, or 8883 with `mqtt_tls=1`. The page never shows a saved password; leave its field empty to keep it.
+
+Within a minute of the next start, the device appears in Home Assistant (Settings, Devices & services, MQTT) under its setup wifi's name, with a sensor for each reading. This uses Home Assistant's [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery), so nothing has to be configured on the Home Assistant side.
+
+**Topics:**
+- **Discovery:** `homeassistant/sensor/<node>/<reading>/config` (retained).
+- **Each reading:** `simpleaq/<node>/<reading>`.
+- **Availability:** `simpleaq/<node>/availability`, `online` or `offline`, retained and set as the last will.
+- **Example:** `simpleaq/simpleaq_1a2b3c4d5e6f/sen5x_pm2_5_ug_m3` carries `4.2`.
+
+`<node>` is derived from the card's machine id, so it changes only when the card is reflashed.
+
+**Limits:**
+- Home Assistant gets readings as they are taken. Readings held back during an outage go to the SimpleAQ or InfluxDB server as usual, but are not replayed to Home Assistant.
+- A sensor Home Assistant hasn't heard from in five collection intervals (at least five minutes) shows as unavailable.
+- Position and the clock are not sent.
+- The broker's user name and password can't contain `'`, `\` or `${`.
+
 # Troubleshooting
 
 ## Boot
