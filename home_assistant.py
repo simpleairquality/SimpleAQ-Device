@@ -265,7 +265,7 @@ class HomeAssistantMqtt(object):
     self.connected = False
     self.configs = {}           # object id -> (topic, payload), every reading seen
     self.lock = threading.Lock()
-    self.failures_logged = 0
+    self.failures_logged = {}   # log message -> times it happened since connecting
 
   @classmethod
   def from_env(cls, env=None):
@@ -377,10 +377,14 @@ class HomeAssistantMqtt(object):
     self.client.publish(topic, payload, qos=qos, retain=retain)
 
   def _log_failure(self, message, err):
-    # Once, and again every 1000 times, so a broker that is down doesn't fill the log.
-    if self.failures_logged % 1000 == 0:
+    # Each kind of failure once, and again every 1000 times, so a broker that is
+    # down doesn't fill the log.  Counted by kind, so a wrong password still
+    # shows after "could not reach"; connecting starts the counts again, so the
+    # next outage shows too.
+    count = self.failures_logged.get(message, 0)
+    if count % 1000 == 0:
       logger.warning(message, err)
-    self.failures_logged += 1
+    self.failures_logged[message] = count + 1
 
   # The connection.  paho-mqtt connects, and reconnects, on its own thread.
 
@@ -391,6 +395,7 @@ class HomeAssistantMqtt(object):
     logger.info('Connected to the MQTT broker for Home Assistant.')
     with self.lock:
       self.connected = True
+      self.failures_logged = {}
       configs = list(self.configs.values())
     client.publish(self.availability_topic, 'online', qos=1, retain=True)
     client.subscribe(self.status_topic, qos=1)

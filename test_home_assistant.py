@@ -347,6 +347,37 @@ class PublishingTest(unittest.TestCase):
     self.assertEqual(len(logs.output), 1)   # not once per try
     self.assertIn('Could not reach the MQTT broker for Home Assistant at ha.local:1884.', logs.output[0])
 
+  def test_each_kind_of_failure_is_logged(self):
+    # Fixing the address and getting the password wrong must still say so.
+    ha, clients = make()
+    ha.start()
+    client = clients[0]
+    with self.assertLogs('home_assistant', level='WARNING') as logs:
+      for _ in range(3):
+        client.on_connect_fail(client, None)
+      for _ in range(3):
+        ha._on_connect(client, None, None, FAILURE())
+    self.assertEqual(len(logs.output), 2)
+    self.assertIn('Could not reach the MQTT broker', logs.output[0])
+    self.assertIn('The MQTT broker refused the connection', logs.output[1])
+
+  def test_the_next_outage_is_logged_too(self):
+    ha, clients = make()
+    ha.start()
+    client = clients[0]
+    with self.assertLogs('home_assistant', level='WARNING') as logs:
+      for _ in range(3):
+        client.on_connect_fail(client, None)
+    self.assertEqual(len(logs.output), 1)
+    ha._on_connect(client, None, None, SUCCESS())
+    with self.assertLogs('home_assistant', level='WARNING') as logs:
+      ha._on_disconnect(client, None, None, FAILURE())
+      for _ in range(3):
+        client.on_connect_fail(client, None)
+    self.assertEqual(len(logs.output), 2)
+    self.assertIn('Lost the MQTT broker', logs.output[0])
+    self.assertIn('Could not reach the MQTT broker', logs.output[1])
+
   def test_a_client_that_cannot_be_made_turns_it_off(self):
     def factory(client_id):
       raise ImportError('No module named paho')
