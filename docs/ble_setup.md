@@ -91,9 +91,13 @@ device: the Pi has no screen to show a code on.  The Pi logs how each phone or
 computer paired (`Paired: LE Secure Connections`) in its Bluetooth log, shown
 at `/debug/bluetooth/` on the settings page.
 
-The pairing is kept on both sides.  After the Pi's card is rewritten, a phone
-or computer that paired with it before may need to forget the device before it
-can pair again.
+The pairing is kept on both sides.  A phone or computer that forgets the device
+can pair with it again: the Pi accepts a new "just works" pairing from a device
+it paired with before (BlueZ's `JustWorksRepairing = always`, set when the
+image is built; BlueZ's default refuses it).  That gives nothing away, since
+any phone can pair with the Pi as a new device.  After the Pi's card is
+rewritten, a phone or computer that paired with it before may need to forget
+the device before it can pair again.
 
 **ESP32:** writes are not encrypted yet, so the wifi password can be overheard
 by a nearby listener while it is sent.

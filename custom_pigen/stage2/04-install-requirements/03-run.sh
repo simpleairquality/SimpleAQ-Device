@@ -89,6 +89,15 @@ on_chroot << EOF
         grep -q '^ControllerMode = le' /etc/bluetooth/main.conf
 EOF
 
+# Let a phone that paired before, then forgot the Pi, pair again.  BlueZ's
+# default ("never") refuses a "just works" pairing from a device it already has
+# keys for, so that phone could never send settings again.  Accepting it gives
+# nothing away: any phone can pair with the Pi as a new device.
+on_chroot << EOF
+        sed -i 's/^#*JustWorksRepairing *=.*/JustWorksRepairing = always/' /etc/bluetooth/main.conf
+        grep -q '^JustWorksRepairing = always' /etc/bluetooth/main.conf
+EOF
+
 cp files/gpsd "${ROOTFS_DIR}/etc/default/gpsd"
 
 # Also enable gpsd
