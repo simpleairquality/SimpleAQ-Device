@@ -14,6 +14,12 @@ hidden=false
 
 [wifi-security]
 key-mgmt=wpa-psk
+# Leave the protocol open (WPA and WPA2).  WPA2 alone (proto=rsn) does not
+# work here: NetworkManager 1.42 adds WPA-PSK-SHA256 to a hotspot's key
+# management, the Pi's wifi chip leaves it out of its beacon, and clients
+# drop the WPA2 handshake ("IE in 3/4 msg does not match with IE in
+# Beacon/ProbeResp"); turning PMF off does not help.  With both offered the
+# chip beacons WPA only, which phones and laptops join.  See issue #121.
 psk=SimpleAQ
 
 [ipv4]

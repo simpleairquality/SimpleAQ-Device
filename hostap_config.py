@@ -12,6 +12,7 @@ from localstorage.localsqlite import LocalSqlite
 import netifaces as ni
 
 import settings_safety
+from wifi_settings import get_psk, set_wifi_credentials
 
 app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
@@ -34,61 +35,6 @@ def get_wifi_field(field):
     except subprocess.CalledProcessError as e:
         app.logger.error(str(e))
     return ""
-
-def set_wifi_credentials(ssid, psk, connection_name="Wifi"):
-    """
-    Set or update the Wi-Fi credentials (SSID and PSK) for a connection.
-
-    Parameters:
-        ssid (str): The SSID of the Wi-Fi network.
-        psk (str): The password for the Wi-Fi network.
-        connection_name (str): The name of the connection profile (optional).
-                               If not provided, defaults to the SSID.
-    """
-    if not connection_name:
-        connection_name = ssid  # Use SSID as connection name if none provided
-
-    try:
-        if psk:
-          # Connection better already exist, update the SSID and PSK
-          subprocess.run(
-              ["nmcli", "connection", "modify", connection_name,
-               "802-11-wireless.ssid", ssid,
-               "802-11-wireless-security.key-mgmt", "wpa-psk",
-               "connection.autoconnect", "yes",
-               "connection.autoconnect-retries", "0",
-               "802-11-wireless.powersave", "2",
-               "802-11-wireless.band", "bg",
-               "802-11-wireless-security.psk", psk,
-               "802-11-wireless-security.psk-flags", "0",
-               "ipv4.dns-priority", "-100",
-               "ipv4.route-metric", "100"],
-              check=True,
-              )
-        else:
-          # If no password is provided, connect without one.
-          subprocess.run(
-              ["nmcli", "connection", "modify", connection_name,
-               "802-11-wireless.ssid", ssid,
-               "802-11-wireless.band", "bg",
-               "connection.autoconnect", "yes",
-               "connection.autoconnect-retries", "0",
-               "802-11-wireless.powersave", "2",
-               "ipv4.dns-priority", "-100",
-               "ipv4.route-metric", "100"],
-              check=True,
-              )
-
-          subprocess.run(
-              ["nmcli", "connection", "modify", connection_name,
-               "remove", "802-11-wireless-security"],
-              check=True,
-          )
-
-
-
-    except subprocess.CalledProcessError as e:
-        app.logger.error(str(e))
 
 @app.route('/')
 def main():
@@ -183,15 +129,6 @@ def download():
   cursor.execute("SELECT * FROM data")
 
   return Response(generate(db_conn, cursor), mimetype='application/x-ndjson')
-
-def get_psk(ssid, password):
-  psk_output = subprocess.check_output(['wpa_passphrase', ssid, password], text=True)
-
-  # Extract the 'psk=' line that is *not* the commented passphrase
-  psk_line = next(line for line in psk_output.splitlines() if line.strip().startswith("psk=") and not line.strip().startswith("#"))
-  psk_value = psk_line.split("=", 1)[1]
-
-  return psk_value
 
 @app.route('/update/', methods=('GET',))
 def update():
@@ -322,6 +259,20 @@ def networkmanager():
 @app.route('/debug/hostap/')
 def hostap():
   result = subprocess.run(['journalctl', '-u', 'hostap_config.service'], stdout=subprocess.PIPE)
+  response = make_response(result.stdout, 200)
+  response.mimetype = 'text/plain'
+  return response
+
+@app.route('/debug/bluetooth/')
+def bluetooth():
+  result = subprocess.run(['journalctl', '-u', 'simpleaq_ble.service', '-u', 'bluetooth.service'], stdout=subprocess.PIPE)
+  response = make_response(result.stdout, 200)
+  response.mimetype = 'text/plain'
+  return response
+
+@app.route('/debug/wpa_supplicant/')
+def wpa_supplicant():
+  result = subprocess.run(['journalctl', '-u', 'wpa_supplicant.service'], stdout=subprocess.PIPE)
   response = make_response(result.stdout, 200)
   response.mimetype = 'text/plain'
   return response

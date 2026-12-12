@@ -22,6 +22,7 @@ echo i2c-dev >> "${ROOTFS_DIR}/etc/modules"
 # https://github.com/torfsen/python-systemd-tutorial is awesome.
 cp files/simpleaq.service "${ROOTFS_DIR}/etc/systemd/system"
 cp files/hostap_config.service "${ROOTFS_DIR}/etc/systemd/system"
+cp files/simpleaq_ble.service "${ROOTFS_DIR}/etc/systemd/system"
 cp files/wifi.nmconnection "${ROOTFS_DIR}/etc/NetworkManager/system-connections/"
 cp files/NetworkManager.conf "${ROOTFS_DIR}/etc/NetworkManager/NetworkManager.conf"
 cp files/chrony.conf "${ROOTFS_DIR}/etc/chrony/chrony.conf"
@@ -53,6 +54,9 @@ on_chroot << EOF
         chown root:root /etc/systemd/system/hostap_config.service
         chmod 644 /etc/systemd/system/hostap_config.service
         systemctl enable hostap_config
+        chown root:root /etc/systemd/system/simpleaq_ble.service
+        chmod 644 /etc/systemd/system/simpleaq_ble.service
+        systemctl enable simpleaq_ble
 
         chown root:root /usr/local/bin/wifi-watchdog.sh
         chmod 755 /usr/local/bin/wifi-watchdog.sh
@@ -77,6 +81,22 @@ on_chroot << EOF
         rm -rf /simpleaq/custom_pigen
 EOF
 
+
+# Bluetooth is used only for setup, which is Bluetooth Low Energy.  Without
+# classic Bluetooth a phone cannot pick the wrong transport when it connects.
+on_chroot << EOF
+        sed -i 's/^#*ControllerMode *=.*/ControllerMode = le/' /etc/bluetooth/main.conf
+        grep -q '^ControllerMode = le' /etc/bluetooth/main.conf
+EOF
+
+# Let a phone that paired before, then forgot the Pi, pair again.  BlueZ's
+# default ("never") refuses a "just works" pairing from a device it already has
+# keys for, so that phone could never send settings again.  Accepting it gives
+# nothing away: any phone can pair with the Pi as a new device.
+on_chroot << EOF
+        sed -i 's/^#*JustWorksRepairing *=.*/JustWorksRepairing = always/' /etc/bluetooth/main.conf
+        grep -q '^JustWorksRepairing = always' /etc/bluetooth/main.conf
+EOF
 
 cp files/gpsd "${ROOTFS_DIR}/etc/default/gpsd"
 
@@ -111,10 +131,15 @@ EOF
 # This file also has firewall safeguards.
 cp files/rc.local "${ROOTFS_DIR}/etc/rc.local"
 
-# Disable firewall safeguards for debug builds.
+# Disable firewall safeguards for debug builds: the same rc.local without its
+# firewall lines, so the two cannot drift apart.
 if [ ${ENABLE_SSH} -eq 1 ]
 then
-        cp files/rc.local.debug "${ROOTFS_DIR}/etc/rc.local"
+        sed '/^# Don.t allow any connections/,/-j DROP$/d' files/rc.local > "${ROOTFS_DIR}/etc/rc.local"
+        if grep -q iptables "${ROOTFS_DIR}/etc/rc.local"; then
+                echo "rc.local for the debug build still has firewall rules"
+                exit 1
+        fi
 fi
 
 on_chroot << EOF

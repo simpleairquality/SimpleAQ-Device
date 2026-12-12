@@ -148,7 +148,15 @@ If InfluxDB is set up properly and accessible, you will see a login page for Inf
 When you boot your SimpleAQ image, it should start a HostAP network with a name like SimpleAQ-xxxx, and a default password of SimpleAQ.
 If you connect to the HostAP network with any device, navigate to [http://192.168.4.1](http://192.168.4.1) or [http://simpleaq.setup](http://simpleaq.setup) in a web browser.
 On this page, you will be able to change relevant settings.
-When the device is reporting data to a backend server expected, this HostAP network will not appear.
+The HostAP network stays on after the device has joined your wifi.
+
+#### Using Bluetooth
+
+The device also offers its settings over Bluetooth Low Energy, as SimpleAQ's ESP32 devices do, under the name of its HostAP network.
+The guided setup at [https://www.simpleaq.org/setup](https://www.simpleaq.org/setup) uses it from Chrome or Edge (on Android, Windows, macOS or ChromeOS), with no wifi switching.
+The device tries the new wifi network before it keeps it, and a device that already reports to SimpleAQ only takes new settings from its owner.
+The protocol is in [docs/ble_setup.md](docs/ble_setup.md); the service is `ble_setup.py` (`simpleaq_ble.service`).
+To try it from a computer, see `tools` in SimpleAQ-Device-ESP, which speaks the same protocol, or run the tests: `python3 -m unittest test_ble_setup_session test_pi_setup_system`.
 
 #### Manually
 
