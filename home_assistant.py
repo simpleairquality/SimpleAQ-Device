@@ -23,7 +23,9 @@ Settings (environment file):
   mqtt_port                        default 1883, or 8883 with TLS
   mqtt_username, mqtt_password     optional
   mqtt_tls                         1 to connect with TLS, checked against the
-                                   system's certificate authorities
+                                   system's certificate authorities, so the
+                                   broker needs a certificate from a public
+                                   authority for the name in mqtt_host
   homeassistant_discovery_prefix   default homeassistant
 
 Apart from paho-mqtt, which is imported only when this is on, only the
@@ -37,6 +39,8 @@ import logging
 import math
 import os
 import re
+import socket
+import ssl
 import threading
 
 logger = logging.getLogger(__name__)
@@ -241,8 +245,51 @@ class Settings(object):
 
 def _paho_client(client_id):
   import paho.mqtt.client as mqtt
-  return mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-                     client_id=client_id, protocol=mqtt.MQTTv311)
+
+  class Client(mqtt.Client):
+    # paho-mqtt calls on_connect_fail without saying why the connection failed:
+    # keep the reason, so the log can say "its certificate wasn't accepted"
+    # rather than "could not reach" a broker that answered.
+    last_connect_error = None
+
+    def reconnect(self):
+      try:
+        result = super().reconnect()
+      except OSError as error:
+        self.last_connect_error = error
+        raise
+      self.last_connect_error = None
+      return result
+
+  return Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+                client_id=client_id, protocol=mqtt.MQTTv311)
+
+
+CERTIFICATE_REFUSED = ("Could not connect to the MQTT broker for Home Assistant at %s: its certificate "
+                       "wasn't accepted (%s). TLS needs a certificate from a public authority, such as "
+                       "Let's Encrypt, issued for the broker's name; a self-signed one won't do. On your "
+                       "own network, plain MQTT (TLS off) works instead.")
+HANDSHAKE_FAILED = 'Could not connect to the MQTT broker for Home Assistant at %s: the TLS handshake failed (%s).'
+UNREACHABLE = 'Could not reach the MQTT broker for Home Assistant at %s%s.'
+
+
+def connect_failure(error):
+  """The log message for a connection attempt that failed with `error` (an
+  OSError from paho-mqtt's connect, or None when unknown), and its arguments
+  after the broker's address.  Each message is its own kind of failure."""
+  if isinstance(error, ssl.SSLCertVerificationError):
+    return CERTIFICATE_REFUSED, ((error.verify_message or 'not trusted').rstrip('.'),)
+  if isinstance(error, ssl.SSLError):
+    return HANDSHAKE_FAILED, (error.reason or str(error),)
+  if isinstance(error, socket.gaierror):
+    return UNREACHABLE, (": the name wasn't found",)
+  if isinstance(error, ConnectionRefusedError):
+    return UNREACHABLE, (': nothing accepted the connection on that port',)
+  if isinstance(error, (socket.timeout, TimeoutError)):
+    return UNREACHABLE, (': no answer',)
+  if isinstance(error, OSError) and error.strerror:
+    return UNREACHABLE, (': ' + error.strerror,)
+  return UNREACHABLE, ('',)
 
 
 class HomeAssistantMqtt(object):
@@ -376,14 +423,14 @@ class HomeAssistantMqtt(object):
   def _publish(self, topic, payload, qos=0, retain=False):
     self.client.publish(topic, payload, qos=qos, retain=retain)
 
-  def _log_failure(self, message, err):
+  def _log_failure(self, message, *args):
     # Each kind of failure once, and again every 1000 times, so a broker that is
     # down doesn't fill the log.  Counted by kind, so a wrong password still
     # shows after "could not reach"; connecting starts the counts again, so the
     # next outage shows too.
     count = self.failures_logged.get(message, 0)
     if count % 1000 == 0:
-      logger.warning(message, err)
+      logger.warning(message, *args)
     self.failures_logged[message] = count + 1
 
   # The connection.  paho-mqtt connects, and reconnects, on its own thread.
@@ -409,9 +456,12 @@ class HomeAssistantMqtt(object):
       self._log_failure('Lost the MQTT broker for Home Assistant: %s', reason_code)
 
   def _on_connect_fail(self, client, userdata):
-    # No connection at all (a wrong address, the broker down, no route): paho
-    # calls this, not on_connect, each time it tries.
-    self._log_failure('Could not reach the MQTT broker for Home Assistant at %s.', self.address)
+    # No connection at all (a wrong address, the broker down, no route, or with
+    # TLS a certificate that isn't trusted): paho calls this, not on_connect,
+    # each time it tries.  Its reason is what our client kept (see _paho_client).
+    error = getattr(client, 'last_connect_error', None)
+    message, details = connect_failure(error if isinstance(error, OSError) else None)
+    self._log_failure(message, self.address, *details)
 
   def _on_message(self, client, userdata, message):
     # Home Assistant says "online" here when it starts: announce everything again,

@@ -9,7 +9,10 @@ the other libraries hostap_config.py imports, and are skipped without them.
 import json
 import math
 import os
+import shutil
 import socket
+import ssl
+import subprocess
 import tempfile
 import threading
 import time
@@ -209,6 +212,28 @@ def make(**settings):
   return ha, clients
 
 
+class ConnectFailureTest(unittest.TestCase):
+  def said(self, error):
+    message, details = home_assistant.connect_failure(error)
+    return message % (('broker:1883',) + details)
+
+  def test_each_reason(self):
+    refused = ssl.SSLCertVerificationError(1, 'certificate verify failed')
+    refused.verify_message = "Hostname mismatch, certificate is not valid for 'broker'."
+    self.assertIn("its certificate wasn't accepted (Hostname mismatch, certificate is not valid for 'broker'). TLS",
+                  self.said(refused))
+    handshake = ssl.SSLError(1, 'wrong version number')
+    handshake.reason = 'WRONG_VERSION_NUMBER'
+    self.assertEqual(self.said(handshake), 'Could not connect to the MQTT broker for Home Assistant at broker:1883: '
+                     'the TLS handshake failed (WRONG_VERSION_NUMBER).')
+    self.assertEqual(self.said(socket.gaierror(-2, 'Name or service not known')),
+                     "Could not reach the MQTT broker for Home Assistant at broker:1883: the name wasn't found.")
+    self.assertEqual(self.said(TimeoutError()), 'Could not reach the MQTT broker for Home Assistant at broker:1883: no answer.')
+    self.assertEqual(self.said(OSError(113, 'No route to host')),
+                     'Could not reach the MQTT broker for Home Assistant at broker:1883: No route to host.')
+    self.assertEqual(self.said(None), 'Could not reach the MQTT broker for Home Assistant at broker:1883.')
+
+
 class PublishingTest(unittest.TestCase):
 
   def test_start_sets_up_the_client(self):
@@ -378,6 +403,27 @@ class PublishingTest(unittest.TestCase):
     self.assertIn('Lost the MQTT broker', logs.output[0])
     self.assertIn('Could not reach the MQTT broker', logs.output[1])
 
+  def test_why_a_connection_failed_is_said(self):
+    ha, clients = make(port=8883, tls=True)
+    ha.start()
+    client = clients[0]
+    refused = ssl.SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed')
+    refused.verify_message = 'self-signed certificate'
+    with self.assertLogs('home_assistant', level='WARNING') as logs:
+      client.last_connect_error = refused
+      for _ in range(3):
+        client.on_connect_fail(client, None)
+      # A different kind of failure is said too, once.
+      client.last_connect_error = ConnectionRefusedError(111, 'Connection refused')
+      for _ in range(3):
+        client.on_connect_fail(client, None)
+    self.assertEqual(len(logs.output), 2)
+    self.assertIn("Could not connect to the MQTT broker for Home Assistant at ha.local:8883: its certificate "
+                  "wasn't accepted (self-signed certificate). TLS needs a certificate from a public authority",
+                  logs.output[0])
+    self.assertIn('Could not reach the MQTT broker for Home Assistant at ha.local:8883: nothing accepted the '
+                  'connection on that port.', logs.output[1])
+
   def test_a_client_that_cannot_be_made_turns_it_off(self):
     def factory(client_id):
       raise ImportError('No module named paho')
@@ -451,7 +497,9 @@ class TinyBroker(object):
   QoS 0 and 1, SUBSCRIBE, PINGREQ and DISCONNECT, and sending a message to the
   clients.  Everything received is recorded."""
 
-  def __init__(self, port=0):
+  def __init__(self, port=0, tls=None):
+    self.tls = tls             # an ssl.SSLContext for the server side, or None
+    self.handshakes_failed = 0
     self.server = socket.socket()
     self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     self.server.bind(('127.0.0.1', port))
@@ -472,6 +520,15 @@ class TinyBroker(object):
         connection, _ = self.server.accept()
       except OSError:
         return
+      if self.tls:
+        try:
+          connection.settimeout(10)
+          connection = self.tls.wrap_socket(connection, server_side=True)
+          connection.settimeout(None)
+        except (ssl.SSLError, OSError):
+          self.handshakes_failed += 1
+          connection.close()
+          continue
       self.connections.append(connection)
       threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
 
@@ -687,6 +744,93 @@ class PahoTest(unittest.TestCase):
       self.assertEqual(broker.published[0], (self.AVAILABILITY, 'online', 1, True))
       ha.offer(row('SEN5X', 'pm2.5_ug_m3', 7))
       self.assertTrue(broker.wait_for(lambda: (self.STATE, '7.0', 0, False) in broker.published))
+
+
+def make_certificates(directory):
+  """With the openssl command: a certificate authority, broker certificates it
+  signed for 127.0.0.1 and for another name, and a self-signed one."""
+  def openssl(*args):
+    subprocess.run(['openssl'] + list(args), cwd=directory, check=True, capture_output=True)
+
+  def key(name):
+    openssl('genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256', '-out', name + '.key')
+
+  key('ca')
+  openssl('req', '-x509', '-new', '-key', 'ca.key', '-out', 'ca.pem', '-days', '2', '-subj', '/CN=SimpleAQ test CA',
+          '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
+          '-addext', 'subjectKeyIdentifier=hash')
+  for name, alt in (('broker', 'IP:127.0.0.1'), ('other', 'DNS:broker.example')):
+    key(name)
+    openssl('req', '-new', '-key', name + '.key', '-out', name + '.csr', '-subj', '/CN=' + name)
+    with open(os.path.join(directory, name + '.ext'), 'w') as f:
+      f.write('subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n'
+              'extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' % alt)
+    openssl('x509', '-req', '-in', name + '.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial',
+            '-out', name + '.pem', '-days', '2', '-extfile', name + '.ext')
+  key('self')
+  openssl('req', '-x509', '-new', '-key', 'self.key', '-out', 'self.pem', '-days', '2', '-subj', '/CN=127.0.0.1',
+          '-addext', 'subjectAltName=IP:127.0.0.1')
+  return directory
+
+
+@unittest.skipUnless(HAVE_PAHO and shutil.which('openssl'), 'paho-mqtt or the openssl command is not installed')
+class TlsTest(unittest.TestCase):
+  """The real paho-mqtt client over TLS, checking the broker's certificate as on
+  a device: against the certificate authorities the system trusts, which here
+  are only this test's own (SSL_CERT_FILE)."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.directory = tempfile.mkdtemp()
+    make_certificates(cls.directory)
+
+  @classmethod
+  def tearDownClass(cls):
+    shutil.rmtree(cls.directory, ignore_errors=True)
+
+  def broker(self, name):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(os.path.join(self.directory, name + '.pem'), os.path.join(self.directory, name + '.key'))
+    broker = TinyBroker(tls=context)
+    self.addCleanup(broker.close)
+    return broker
+
+  def start(self, broker):
+    ha = HomeAssistantMqtt(Settings('127.0.0.1', port=broker.port, tls=True), node='simpleaq_abc',
+                           device_name='SimpleAQ-1a2b')
+    # Python reads SSL_CERT_FILE when paho-mqtt loads the trusted certificates, in start().
+    with mock.patch.dict(os.environ, {'SSL_CERT_FILE': os.path.join(self.directory, 'ca.pem'), 'SSL_CERT_DIR': ''}):
+      ha.start()
+    self.addCleanup(ha.stop)
+    return ha
+
+  def refusal(self, broker):
+    with self.assertLogs('home_assistant', level='WARNING') as logs:
+      ha = self.start(broker)
+      deadline = time.time() + 10
+      while not logs.output and time.time() < deadline:
+        time.sleep(0.05)
+    self.assertFalse(ha.connected)
+    self.assertEqual(broker.connects, [])     # no MQTT at all over an untrusted connection
+    return logs.output[0]
+
+  def test_a_trusted_certificate(self):
+    broker = self.broker('broker')
+    ha = self.start(broker)
+    self.assertTrue(broker.wait_for(lambda: 'simpleaq/simpleaq_abc/availability' in broker.topics()))
+    ha.offer(row('SEN5X', 'pm2.5_ug_m3', 4.2))
+    self.assertTrue(broker.wait_for(lambda: ('simpleaq/simpleaq_abc/sen5x_pm2_5_ug_m3', '4.2', 0, False)
+                                    in broker.published))
+
+  def test_a_self_signed_certificate_is_refused_and_said_so(self):
+    logged = self.refusal(self.broker('self'))
+    self.assertIn("its certificate wasn't accepted (self", logged)
+    self.assertIn('TLS needs a certificate from a public authority', logged)
+
+  def test_a_certificate_for_another_name_is_refused_and_said_so(self):
+    logged = self.refusal(self.broker('other'))
+    self.assertIn("its certificate wasn't accepted (IP address mismatch, certificate is not valid for '127.0.0.1'). TLS",
+                  logged)
 
 
 @unittest.skipUnless(HAVE_FLASK, 'Flask and the settings page libraries are not installed')

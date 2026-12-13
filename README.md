@@ -194,6 +194,8 @@ To set it up:
   ```
   Only `mqtt_host` is required, and leaving it empty turns this off. The port defaults to 1883, or 8883 with `mqtt_tls=1`. The page never shows a saved password; leave its field empty to keep it.
 
+**TLS** (`mqtt_tls=1`) checks the broker's certificate against the certificate authorities the device trusts, as a browser does. So the broker needs a certificate from a public authority, such as Let's Encrypt, issued for the name in `mqtt_host`. A self-signed certificate won't work; on your own network, use plain MQTT instead. If the certificate is refused, the device's log says so (settings page, `/debug/simpleaq/`).
+
 Within a minute of the next start, the device appears in Home Assistant (Settings, Devices & services, MQTT) under its setup wifi's name, with a sensor for each reading. This uses Home Assistant's [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery), so nothing has to be configured on the Home Assistant side.
 
 **Topics:**
