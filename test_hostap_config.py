@@ -82,9 +82,22 @@ class SettingsPageTest(unittest.TestCase):
     self.assertIn('value="device-1"', page)   # the device ID stays: the app reads it
     self.assertIn('<form method="post" action="/update/">', page)
 
+  def test_the_page_shows_settings_saved_since_it_started(self):
+    # The Bluetooth setup writes the environment file while the page is up; a
+    # page still showing the old values would write them back when saved.
+    dotenv.set_key(self.env_file, 'influx_bucket', 'device-2', quote_mode='always')
+    dotenv.set_key(self.env_file, 'influx_server', 'https://aq.example.org/api/dataupload', quote_mode='always')
+    page = self.page()
+    self.assertIn('value="device-2"', page)
+    self.assertIn('https://aq.example.org/api/dataupload', page)
+    self.assertNotIn('device-1', page)
+    self.assertEqual(self.client.post('/update/', data=self.form(influx_bucket='device-2')).status_code, 200)
+    self.assertEqual(self.stored()['influx_server'], 'https://aq.example.org/api/dataupload')
+    self.assertEqual(self.stored()['influx_token'], TOKEN)
+
   def test_a_device_not_set_up_shows_its_placeholder(self):
-    with mock.patch.dict(os.environ, {'influx_token': 'YOUR_TOKEN_HERE'}):
-      self.assertIn('value="YOUR_TOKEN_HERE"', self.page())
+    dotenv.set_key(self.env_file, 'influx_token', 'YOUR_TOKEN_HERE', quote_mode='always')
+    self.assertIn('value="YOUR_TOKEN_HERE"', self.page())
 
   def test_the_form_sent_back_unchanged_keeps_everything(self):
     response = self.client.post('/update/', data=self.form())

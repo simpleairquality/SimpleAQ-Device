@@ -21,6 +21,16 @@ app.logger.setLevel(logging.INFO)
 # setup wifi can read that log at /debug/hostap/.
 logging.getLogger('werkzeug').addFilter(settings_safety.QueryStringFilter())
 
+@app.before_request
+def read_settings():
+  """Reads the environment file again before each request.  systemd read it
+  when this service started, but the Bluetooth setup writes it while the page
+  is up, and this service restarts only at the end of the recorder's next
+  cycle.  A page showing the old values would write them back when saved."""
+  env_file = os.getenv('env_file')
+  if env_file and os.path.exists(env_file):
+    dotenv.load_dotenv(env_file, override=True)
+
 def get_mac(interface='wlan0'):
   return ni.ifaddresses(interface)[ni.AF_LINK][0]['addr']
 
