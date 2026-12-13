@@ -91,6 +91,22 @@ class UpdateProblemsTest(unittest.TestCase):
       with self.subTest(value=value):
         self.assertTrue(settings_safety.update_problems(with_changes(i2c_bus=value)))
 
+  def test_mqtt_settings(self):
+    good = {'mqtt_host': 'homeassistant.local', 'mqtt_port': '1883', 'mqtt_username': 'simpleaq',
+            'mqtt_password': 'p@ss word "quoted" $x', 'mqtt_tls': '1', 'homeassistant_discovery_prefix': 'homeassistant'}
+    self.assertEqual(settings_safety.update_problems(good), [])
+    for host in ['192.168.1.10', 'fd00::1', 'broker', '']:
+      with self.subTest(host=host):
+        self.assertEqual(settings_safety.update_problems({'mqtt_host': host}), [])
+    self.assertEqual(settings_safety.update_problems({'mqtt_port': '', 'homeassistant_discovery_prefix': ''}), [])
+    for args in [{'mqtt_host': 'ha.local; reboot'}, {'mqtt_host': 'a b'}, {'mqtt_host': '..'},
+                 {'mqtt_host': '-ha.local'}, {'mqtt_port': '0'}, {'mqtt_port': '65536'}, {'mqtt_port': '1883x'},
+                 {'mqtt_tls': 'yes'}, {'homeassistant_discovery_prefix': 'home/#'},
+                 {'homeassistant_discovery_prefix': '/homeassistant'}, {'mqtt_username': "o'brien"},
+                 {'mqtt_password': 'back\\slash'}, {'mqtt_password': '${HOME}'}, {'mqtt_password': 'x' * 129}]:
+      with self.subTest(args=args):
+        self.assertTrue(settings_safety.update_problems(args))
+
 
 PROFILE = """[connection]
 id=SimpleAQ-AP

@@ -34,6 +34,8 @@ from remotestorage.dummystorage import DummyStorage
 from remotestorage.influxstorage import InfluxStorage
 from remotestorage.simpleaqstorage import SimpleAQStorage
 
+from home_assistant import HomeAssistantMqtt
+
 from timesources.systemtimesource import SystemTimeSource
 from timesources.synctimesource import SyncTimeSource
 
@@ -168,7 +170,10 @@ def main(args):
     send_last_known_gps = True
 
   # This implicitly creates the database.
-  with LocalSqlite(os.getenv("sqlite_db_path")) as local_storage:
+  # Home Assistant, if set up, is told of each reading as the sensors save it;
+  # it never touches the backlog or the upload below.
+  with LocalSqlite(os.getenv("sqlite_db_path")) as local_storage, \
+       HomeAssistantMqtt.from_env() as home_assistant:
 
     interval = int(os.getenv('simpleaq_interval'))
 
@@ -179,7 +184,7 @@ def main(args):
         for device_object in device_objects:
           try:
             sensor = device_object(remotestorage=remote,
-                                   localstorage=local_storage,
+                                   localstorage=home_assistant.wrap(local_storage),
                                    timesource=timesource,
                                    interval=interval,
                                    i2c_transceiver=i2c_transceiver,

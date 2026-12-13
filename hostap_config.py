@@ -84,6 +84,13 @@ def main():
       max_backlog_writes=os.getenv('max_backlog_writes'),
       detected_devices=os.getenv('detected_devices'),
       i2c_bus=os.getenv('i2c_bus'),
+      mqtt_host=os.getenv('mqtt_host', ''),
+      mqtt_port=os.getenv('mqtt_port', ''),
+      mqtt_username=os.getenv('mqtt_username', ''),
+      # Never the password itself: anyone who joins the setup wifi can read this page.
+      mqtt_password_set=bool(os.getenv('mqtt_password')),
+      mqtt_tls_on=('selected' if os.getenv('mqtt_tls') == '1' else ''),
+      homeassistant_discovery_prefix=os.getenv('homeassistant_discovery_prefix', ''),
       mac_addr=str(get_mac()))
 
 @app.route('/simpleaq.ndjson', methods=('GET',))
@@ -196,6 +203,21 @@ def update():
     if key in params.keys() and params.get(key) != settings_safety.SAVED:
       dotenv.set_key(os.getenv('env_file'), key, params.get(key),
                      quote_mode='never' if key in no_quote_keys else 'always')
+
+  # Home Assistant (MQTT).  Only what is sent is changed, so the app's and the
+  # website's setup requests, which don't send these, leave them alone.
+  for key in ['mqtt_host', 'mqtt_port', 'mqtt_username', 'mqtt_tls',
+              'homeassistant_discovery_prefix']:
+    if key in params.keys():
+      dotenv.set_key(os.getenv('env_file'), key, params.get(key), quote_mode='always')
+
+  # The page never shows the stored password, so its field comes back empty
+  # unless a new one was typed: empty keeps it.  Clearing the user name clears it.
+  if params.get('mqtt_password'):
+    dotenv.set_key(os.getenv('env_file'), 'mqtt_password', params.get('mqtt_password'),
+                   quote_mode='always')
+  elif params.get('mqtt_username') == '':
+    dotenv.set_key(os.getenv('env_file'), 'mqtt_password', '', quote_mode='always')
 
   # Checkbox needs to be handled separately.
   dotenv.set_key(
