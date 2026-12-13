@@ -16,7 +16,7 @@
     <b><font color="red">{{warn_message}}</font></b>
   </td>
 </tr>
-<form method="get" action="update">
+<form method="post" action="/update/">
 <tr>
   <th>Setting</th>
   <th>Value</th>
@@ -32,7 +32,7 @@
   <td>Local Wifi Password</td>
   <td>
     <input name="original_local_wifi_password" type="hidden" value="{{local_wifi_password}}"/>
-    <input name="local_wifi_password" type="text" value="{{local_wifi_password}}" size="42" maxlength="64"/>
+    <input name="local_wifi_password" type="password" value="{{local_wifi_password}}" size="42" maxlength="64" autocomplete="new-password"/>
   </td>
 </tr>
 <tr>
@@ -54,7 +54,10 @@
 </tr>
 <tr>
   <td>Access Token</td>
-  <td><input name="influx_token" type="text" value="{{influx_token}}" size="42"/></td>
+  <td><input name="influx_token" type="password" value="{{influx_token}}" size="42" autocomplete="new-password"/></td>
+</tr>
+<tr>
+  <td colspan=2><small>The saved wifi password and access token are not shown. Leave them as they are to keep them, or type new ones.</small></td>
 </tr>
 <tr>
   <td>Server</td>

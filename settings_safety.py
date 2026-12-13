@@ -1,7 +1,10 @@
 """Checks and file edits for the values the settings page (/update/) receives.
 
 Anyone who can join the device's setup wifi can send /update/ a request, and so
-can any web page open in a browser on that wifi, since /update/ is a plain GET.
+can any web page open in a browser on that wifi.  Anyone there can also read the
+settings page and its logs, so the saved home wifi password and device token are
+never shown on it (see SAVED) and request logs leave out query strings (see
+QueryStringFilter).
 The values end up in /etc/environment (read by systemd, python-dotenv and the
 boot script rc.local), in the setup wifi's NetworkManager profile, and, through
 rc.local, in a sed command run as root at every boot.  So a value must not be
@@ -13,6 +16,7 @@ Only the standard library is used here, so the checks can be tested on any
 computer: python3 -m unittest test_settings_safety
 """
 
+import logging
 import os
 import re
 import tempfile
@@ -33,6 +37,45 @@ NUMBER_KEYS = ('simpleaq_interval', 'hostap_retry_interval_sec', 'max_backlog_wr
 I2C_BUS_RE = re.compile(r'/dev/i2c-[0-9]{1,3}')
 
 CONTROL_CHARACTERS_RE = re.compile(r'[\x00-\x1f\x7f]')
+
+# What the settings page shows in place of a saved secret: the home wifi
+# password and the device token.  When it comes back in a request, the saved
+# value is kept.  "\u2022" can't be part of a WPA password (printable ASCII only)
+# or of a device token, so it can't be mistaken for one.  The field isn't left
+# empty instead: an empty wifi password means an open network, and the SimpleAQ
+# app reads an empty token as "this device isn't set up yet".
+SAVED = '\u2022' * 8
+
+# Device tokens that are placeholders rather than secrets.  They are shown as
+# they are, so the app can still tell that the device isn't set up.
+TOKEN_PLACEHOLDERS = ('', 'none', 'your_token_here')
+
+
+def shown(value, placeholders=('',)):
+  """What the settings page shows for a saved secret: SAVED, or nothing (or a
+  placeholder, if it is one) when there isn't one."""
+  value = value or ''
+  if value.strip().lower() in placeholders:
+    return value
+  return SAVED
+
+
+def without_query(text):
+  """`text` with every query string ("?..." up to a space or quote) cut out.
+  Requests to /update/ by GET carry the wifi password and token in theirs."""
+  return re.sub(r'\?[^\s"]*', '?(left out)', text)
+
+
+class QueryStringFilter(logging.Filter):
+  """Takes query strings out of the request lines the web server logs.  The
+  settings page shows that log (/debug/hostap/) to anyone on the setup wifi."""
+
+  def filter(self, record):
+    message = record.getMessage()
+    if '?' in message:
+      record.msg = without_query(message)
+      record.args = ()
+    return True
 
 
 def update_problems(args):
@@ -58,6 +101,10 @@ def update_problems(args):
   if password is not None and not HOSTAPD_PASSWORD_RE.fullmatch(password):
     problems.append(
         'The setup network password must be 8 to 63 characters: letters, digits and any of ! # % + , . : = ? @ ^ _ ~ * -')
+
+  if (args.get('local_wifi_password') == SAVED and
+      args.get('local_wifi_network') != args.get('original_local_wifi_network')):
+    problems.append('Type the wifi password again when changing the wifi network.')
 
   hide = args.get('simpleaq_hostapd_hide_ssid')
   if hide is not None and hide not in ('0', '1'):
