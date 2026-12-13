@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 from absl import logging
+from sensirion_i2c_driver import LinuxI2cTransceiver
 from . import Sensor
 
 import board
@@ -29,7 +30,9 @@ class Lps28(Sensor):
           read_delay=0,
           timeout=1  # Short timeout for probe
       )
-      return status and not error
+      # The transceiver reports success as STATUS_OK, which is 0, and an
+      # address nobody answers as an error status with the OSError.
+      return status == LinuxI2cTransceiver.STATUS_OK and error is None
     except:
       return False
 

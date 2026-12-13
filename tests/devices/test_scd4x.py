@@ -3,6 +3,8 @@ import sys
 import unittest
 from unittest import mock
 
+from sensirion_i2c_driver import LinuxI2cTransceiver
+
 
 class TestScd4x(unittest.TestCase):
 
@@ -19,7 +21,9 @@ class TestScd4x(unittest.TestCase):
             from devices.scd4x import Scd4x
 
             mock_transceiver = mock.MagicMock()
-            mock_transceiver.transceive.return_value = (False, None, None)
+            # What the transceiver gives for an address nobody answers.
+            mock_transceiver.transceive.return_value = (
+                LinuxI2cTransceiver.STATUS_UNSPECIFIED_ERROR, OSError(121, 'Remote I/O error'), b'')
 
             with self.assertRaises(Exception) as ctx:
                 Scd4x(remotestorage=None,
@@ -28,3 +32,24 @@ class TestScd4x(unittest.TestCase):
                       i2c_transceiver=mock_transceiver)
 
         self.assertIn('0x62', str(ctx.exception))
+
+    def test_init_succeeds_when_the_device_answers(self):
+        """A sensor that answers makes the transceiver return STATUS_OK (0) and
+        no error, so it must be detected.  `status and not error` read that 0
+        as "no device"."""
+        with mock.patch.dict('sys.modules', {
+            'board': mock.MagicMock(),
+            'adafruit_scd4x': mock.MagicMock(),
+        }):
+            from devices.scd4x import Scd4x
+
+            mock_transceiver = mock.MagicMock()
+            mock_transceiver.transceive.return_value = (LinuxI2cTransceiver.STATUS_OK, None, b'')
+
+            sensor = Scd4x(remotestorage=None,
+                         localstorage=None,
+                         timesource=None,
+                         i2c_transceiver=mock_transceiver)
+
+        self.assertEqual(sensor.I2C_ADDRESS, 0x62)
+        mock_transceiver.transceive.assert_called_once()
