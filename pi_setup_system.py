@@ -16,6 +16,7 @@ import logging
 import os
 import socket
 import subprocess
+import urllib.parse
 
 import dotenv
 import requests
@@ -31,7 +32,6 @@ WIFI_CONNECTION = 'Wifi'
 WIFI_INTERFACE = 'wlan0'
 DEFAULT_SERVER = 'https://www.simpleaq.org/api/dataupload'
 WIFI_WAIT_SECONDS = 30
-INTERNET_HOST = 'www.simpleaq.org'
 MACHINE_ID_FILE = '/etc/machine-id'
 # The home wifi the image ships with (files/wifi.nmconnection), until one is set.
 PLACEHOLDER_SSID = 'your_wifi_name'
@@ -50,6 +50,19 @@ def _real(value):
   value = (value or '').strip()
   return '' if value.startswith('YOUR_') else value
 
+
+
+def server_address(server):
+  """The host and port of `server`, an http or https address such as
+  https://www.simpleaq.org/api/dataupload, or None when it isn't one."""
+  try:
+    parts = urllib.parse.urlsplit(server or '')
+    port = parts.port or {'https': 443, 'http': 80}.get(parts.scheme)
+  except ValueError:
+    return None
+  if not parts.hostname or not port:
+    return None
+  return parts.hostname, port
 
 class PiSystem:
 
@@ -147,10 +160,12 @@ class PiSystem:
       return -1
     return response.status_code
 
-  def internet(self):
-    """Whether www.simpleaq.org can be reached over the network just joined."""
+  def internet(self, server=None):
+    """Whether `server`, the address the device uploads to (SimpleAQ's when
+    none), can be reached over the network just joined: a connection to its
+    host and port, so a SimpleAQ server of the owner's own counts as well."""
     try:
-      socket.create_connection((INTERNET_HOST, 443), timeout=10).close()
+      socket.create_connection(server_address(server) or server_address(DEFAULT_SERVER), timeout=10).close()
       return True
     except OSError:
       return False

@@ -15,6 +15,7 @@ class FakeSystem:
     self.cloud = cloud or {}
     self.calls = []
     self.saved = None
+    self.servers_checked = []
 
   def current(self):
     return self._current
@@ -31,7 +32,8 @@ class FakeSystem:
     self.calls.append(('check', device_id, token))
     return self.cloud.get((device_id, token), 403)
 
-  def internet(self):
+  def internet(self, server=None):
+    self.servers_checked.append(server)
     return self._internet if self.tried else self.online_before
 
   def save(self, **values):
@@ -49,6 +51,27 @@ def values(**changes):
 
 
 class AttemptTest(unittest.TestCase):
+
+  def test_the_server_it_is_given_is_the_one_checked(self):
+    # A SimpleAQ server of the owner's own: reaching it is what counts, not www.simpleaq.org.
+    own = 'http://192.168.1.10:3000/api/dataupload'
+    system = FakeSystem()
+    self.assertEqual(s.attempt(values(**{s.SERVER: own}), system), s.CONNECTED)
+    self.assertEqual(system.servers_checked, [own])
+    self.assertEqual(system.saved['server'], own)
+
+  def test_without_a_server_the_one_it_had_is_checked(self):
+    system = FakeSystem(current=OWNED)
+    self.assertEqual(s.attempt(values(**{s.TOKEN: 'old-token', s.DEVICE_ID: 'old-device'}), system), s.CONNECTED)
+    self.assertEqual(system.servers_checked, [OWNED.server])
+
+  def test_online_means_its_own_server_can_be_reached(self):
+    # Before leaving its network, a device set up as someone's asks the server it reports to.
+    own = s.Current(device_id='old-device', token='old-token', server='https://aq.example.org/api/dataupload')
+    system = FakeSystem(current=own, online_before=True, cloud={('old-device', 'new-token'): 403})
+    self.assertEqual(s.attempt(values(), system), s.LOCKED)
+    self.assertEqual(system.servers_checked, ['https://aq.example.org/api/dataupload'])
+    self.assertFalse(system.tried)
 
   def test_a_new_device_joins_and_saves(self):
     system = FakeSystem()
