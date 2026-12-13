@@ -144,6 +144,12 @@ def describe(point, field):
 
   if field == 'nox_index':
     return dict(name='NOx index ({})'.format(source), suggested_display_precision=0)
+  if field in ('voc_raw_ticks', 'nox_raw_ticks'):
+    # The raw signals behind the indices, kept for absolute estimates later
+    # (SimpleAQ-Frontend#374); of no use on their own in Home Assistant.
+    return dict(name='{} raw signal ({})'.format('VOC' if field.startswith('voc') else 'NOx', source),
+                unit_of_measurement='ticks', suggested_display_precision=0,
+                entity_category='diagnostic', enabled_by_default=False)
 
   if field == 'co2_ppm':
     return dict(name='CO2 ({})'.format(source), device_class='carbon_dioxide',

@@ -105,10 +105,17 @@ class DescribeTest(unittest.TestCase):
   def test_secondary_readings_start_disabled(self):
     for point, field in [('PM25', 'pm25 standard ug per m3'), ('PM25', 'particles 03um per dL'),
                          ('DFRobotMultiGasNH3', 'NH3_uncorrected_concentration_ppm'),
-                         ('DFRobotMultiGasNH3', 'temperature_C'), ('System', 'service_uptime_sec')]:
+                         ('DFRobotMultiGasNH3', 'temperature_C'), ('System', 'service_uptime_sec'),
+                         ('SEN5X', 'voc_raw_ticks'), ('SEN6X', 'nox_raw_ticks')]:
       with self.subTest(field=field):
         self.assertIs(home_assistant.describe(point, field)['enabled_by_default'], False)
     self.assertNotIn('enabled_by_default', home_assistant.describe('SEN5X', 'pm2.5_ug_m3'))
+
+  def test_raw_gas_signals(self):
+    self.assertEqual(home_assistant.describe('SEN5X', 'voc_raw_ticks'),
+                     dict(name='VOC raw signal (SEN5X)', unit_of_measurement='ticks', suggested_display_precision=0,
+                          entity_category='diagnostic', enabled_by_default=False))
+    self.assertEqual(home_assistant.describe('SEN6X', 'nox_raw_ticks')['name'], 'NOx raw signal (SEN6X)')
 
   def test_a_new_reading_is_still_sent(self):
     self.assertEqual(home_assistant.describe('NEWSENSOR', 'lux'), {'name': 'lux (NEWSENSOR)'})
