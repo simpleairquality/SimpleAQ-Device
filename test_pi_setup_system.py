@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import pi_setup_system as p
 
@@ -250,6 +251,27 @@ class PairingKindTest(unittest.TestCase):
   def test_not_bonded(self):
     self.assertEqual(self.kind(), 'not recorded (no stored key)')
 
+
+
+class ServerAddressTest(unittest.TestCase):
+
+  def test_addresses(self):
+    self.assertEqual(p.server_address('https://www.simpleaq.org/api/dataupload'), ('www.simpleaq.org', 443))
+    self.assertEqual(p.server_address('http://192.168.1.10:3000/api/dataupload'), ('192.168.1.10', 3000))
+    self.assertEqual(p.server_address('http://aq.local/api/dataupload'), ('aq.local', 80))
+    for bad in (None, '', 'ftp://x/y', 'https://', 'http://host:notaport/'):
+      self.assertIsNone(p.server_address(bad), bad)
+
+  def test_internet_means_the_server_can_be_reached(self):
+    system = p.PiSystem.__new__(p.PiSystem)
+    with mock.patch.object(p.socket, 'create_connection') as connect:
+      self.assertTrue(system.internet('http://192.168.1.10:3000/api/dataupload'))
+      connect.assert_called_once_with(('192.168.1.10', 3000), timeout=10)
+    with mock.patch.object(p.socket, 'create_connection') as connect:
+      self.assertTrue(system.internet(None))
+      connect.assert_called_once_with(('www.simpleaq.org', 443), timeout=10)
+    with mock.patch.object(p.socket, 'create_connection', side_effect=OSError('no route')):
+      self.assertFalse(system.internet('https://aq.example.org/api/dataupload'))
 
 if __name__ == '__main__':
   unittest.main()

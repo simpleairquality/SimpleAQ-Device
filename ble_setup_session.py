@@ -116,10 +116,11 @@ def attempt(values, system):
   token = values[TOKEN]
   owner = not current.provisioned or ((not device_id or device_id == current.device_id) and token == current.token)
 
-  # A device that is online asks SimpleAQ before it leaves the network that
-  # works, so that a stranger nearby cannot take it offline by sending it
-  # networks to try.
-  if not owner and system.internet():
+  # A device that is online asks the server it reports to before it leaves the
+  # network that works, so that a stranger nearby cannot take it offline by
+  # sending it networks to try.  "Online" means that server can be reached, not
+  # www.simpleaq.org: a device may report to a SimpleAQ server of its owner's.
+  if not owner and system.internet(current.server):
     if not authorized(current, device_id, token, system.check_with_simpleaq):
       return LOCKED
     owner = True
@@ -131,13 +132,14 @@ def attempt(values, system):
     system.forget_tried_wifi()
     return LOCKED
 
-  internet = system.internet()
+  server = values.get(SERVER) or current.server
+  internet = system.internet(server)
   system.save(
       ssid=values[SSID],
       password=values.get(PASSWORD) or '',
       device_id=values.get(DEVICE_ID) or current.device_id,
       token=values[TOKEN],
-      server=values.get(SERVER) or current.server)
+      server=server)
   return CONNECTED if internet else NO_INTERNET
 
 

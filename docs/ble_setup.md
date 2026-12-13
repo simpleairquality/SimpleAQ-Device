@@ -43,8 +43,8 @@ without a response; the SimpleAQ app writes without one, browsers with one.
 |---|---|
 | `IDLE` | Nothing has been tried since the device started. |
 | `CONNECTING` | Trying the wifi network, then checking the token. |
-| `CONNECTED` | Joined the network and reached www.simpleaq.org.  The settings are saved. |
-| `NO_INTERNET` | Joined the network but could not reach www.simpleaq.org.  The settings are saved; data is kept and sent once the internet works. |
+| `CONNECTED` | Joined the network and reached the server the device uploads to (www.simpleaq.org on ESP32 devices; on a Raspberry Pi, the one it was given, or the one it had).  The settings are saved. |
+| `NO_INTERNET` | Joined the network but could not reach that server.  The settings are saved; data is kept and sent once the server can be reached. |
 | `WIFI_FAILED` | Could not join the network: wrong name or password, out of range, or a 5 GHz network.  Nothing was saved. |
 | `LOCKED` | The device already reports as a SimpleAQ device and the token sent does not prove ownership of it.  Nothing was saved. |
 | `INVALID` | Raspberry Pi only: a value was refused (a line break or other control character, or a password of the wrong length).  Nothing was saved. |
