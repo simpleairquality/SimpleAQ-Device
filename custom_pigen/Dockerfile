@@ -14,5 +14,7 @@ RUN apt-get -y update && \
 
 COPY . /pi-gen/
 COPY ./SimpleAQ-Device/ /simpleaq/
+# The tests run in CI (.github/workflows/tests.yml), not on devices.
+RUN rm -rf /simpleaq/tests /simpleaq/test_*.py /simpleaq/conftest.py
 
 VOLUME [ "/pi-gen/work", "/pi-gen/deploy"]

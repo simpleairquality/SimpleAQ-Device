@@ -6,6 +6,7 @@ skipped without them.  Nothing on the computer running them is changed: the
 wifi profile, the environment file and the shell are stood in for.
 """
 
+import json
 import os
 import tempfile
 import unittest
@@ -94,6 +95,17 @@ class SettingsPageTest(unittest.TestCase):
     self.assertEqual(self.client.post('/update/', data=self.form(influx_bucket='device-2')).status_code, 200)
     self.assertEqual(self.stored()['influx_server'], 'https://aq.example.org/api/dataupload')
     self.assertEqual(self.stored()['influx_token'], TOKEN)
+
+  def test_download_all_local_data_has_the_stored_readings(self):
+    # The download skips any row it can't re-encode, so a missing import
+    # there gives an empty file rather than an error.
+    from localstorage.localsqlite import LocalSqlite
+    os.makedirs(os.path.dirname(os.environ['sqlite_db_path']), exist_ok=True)
+    reading = {'point': 'System', 'field': 'device_uptime_sec', 'value': 12.0, 'time': '2026-12-14T00:00:00Z'}
+    with LocalSqlite(os.environ['sqlite_db_path']) as storage:
+      storage.writejson(reading)
+    lines = self.client.get('/simpleaq.ndjson').get_data(as_text=True).splitlines()
+    self.assertEqual([json.loads(line) for line in lines], [reading])
 
   def test_a_device_not_set_up_shows_its_placeholder(self):
     dotenv.set_key(self.env_file, 'influx_token', 'YOUR_TOKEN_HERE', quote_mode='always')
