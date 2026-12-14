@@ -5,8 +5,10 @@ import sys
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from simpleaq_stubs import SIMPLEAQ_PY, import_simpleaq
+# The repository root, not this folder: tests/devices must not be found as
+# the firmware's `devices` package.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.simpleaq_stubs import SIMPLEAQ_PY, import_simpleaq
 
 
 def completed(stdout='', returncode=0):
