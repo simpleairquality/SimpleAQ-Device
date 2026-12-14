@@ -175,6 +175,17 @@ def _collect_diagnostic_logs():
   }
 
 
+SETUP_WIFI = 'SimpleAQ-AP'
+
+
+def restart_setup_wifi():
+  """Restart the setup wifi if it's on, so it picks up reloaded settings."""
+  active = _output(['nmcli', '-t', '-f', 'NAME', 'connection', 'show', '--active']).splitlines()
+  if SETUP_WIFI in active:
+    if subprocess.run(['nmcli', 'connection', 'down', SETUP_WIFI]).returncode == 0:
+      subprocess.run(['nmcli', 'connection', 'up', SETUP_WIFI])
+
+
 # This program loads environment variables only on boot.
 # If the environment variables change for any reason, the systemd service
 # will have to be restarted.
@@ -320,8 +331,7 @@ def main(args):
     logging.info("Detected request for graceful restart.  Restarting SimpleAQ services and hostapd now.")
     subprocess.run(['systemctl', 'restart', os.getenv('hostap_config_service')])
     subprocess.run(['nmcli', 'connection', 'reload'])
-    # Check if SimpleAQ-AP is active and restart it
-    subprocess.run(['nmcli', 'connection', 'show', '--active'])
+    restart_setup_wifi()
 
 if __name__ == '__main__':
   app.run(main)
