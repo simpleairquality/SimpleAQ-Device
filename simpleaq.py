@@ -34,6 +34,8 @@ from remotestorage.dummystorage import DummyStorage
 from remotestorage.influxstorage import InfluxStorage
 from remotestorage.simpleaqstorage import SimpleAQStorage
 
+from home_assistant import HomeAssistantMqtt
+
 from timesources.systemtimesource import SystemTimeSource
 from timesources.synctimesource import SyncTimeSource
 
@@ -105,7 +107,7 @@ def detect_devices(env_file):
     os.environ['detected_devices'] = ','.join(sorted(detected_devices))
 
     # Restart the hostap service so that it reads correctly.
-    os.system('systemctl restart {}'.format(os.getenv('hostap_config_service')))
+    subprocess.run(['systemctl', 'restart', os.getenv('hostap_config_service')])
 
   # Let's make sure that if any priority devices were detected, they are listed first.
   device_objects = []
@@ -168,7 +170,10 @@ def main(args):
     send_last_known_gps = True
 
   # This implicitly creates the database.
-  with LocalSqlite(os.getenv("sqlite_db_path")) as local_storage:
+  # Home Assistant, if set up, is told of each reading as the sensors save it;
+  # it never touches the backlog or the upload below.
+  with LocalSqlite(os.getenv("sqlite_db_path")) as local_storage, \
+       HomeAssistantMqtt.from_env() as home_assistant:
 
     interval = int(os.getenv('simpleaq_interval'))
 
@@ -179,7 +184,7 @@ def main(args):
         for device_object in device_objects:
           try:
             sensor = device_object(remotestorage=remote,
-                                   localstorage=local_storage,
+                                   localstorage=home_assistant.wrap(local_storage),
                                    timesource=timesource,
                                    interval=interval,
                                    i2c_transceiver=i2c_transceiver,
@@ -193,6 +198,11 @@ def main(args):
             return 1
 
         last_write_succeeded = True
+        # Suppress the failure snapshot early after service start: the first upload
+        # attempts routinely lose the race against wifi coming up at boot, and a
+        # snapshot of that tells us nothing.
+        service_start_time = time.time()
+        snapshot_boot_grace_sec = 300
 
         # This enteres a guaranteed-closing context manager for every sensors.
         # The Sen5X, for instance, requires that start_measurement is started at the beginning of a run and exited at the end.
@@ -217,7 +227,7 @@ def main(args):
 
             # All data is written exclusively from local storage.
             logging.info("Getting rows from local storage")
-            publish_rows = local_storage.getrecent(int(os.getenv("max_backlog_writes")))
+            publish_rows = local_storage.getbatch(int(os.getenv("max_backlog_writes")))
             data_json = [row[1] for row in publish_rows]
 
             logging.info("Attempting to write {} data points to remote.".format(len(data_json)))
@@ -230,10 +240,13 @@ def main(args):
                 logging.info("Deleting written rows.")
                 for row in publish_rows:
                   local_storage.deleterecord(row[0])
+
+                # Re-arm the failure snapshot so the next outage gets diagnostics too.
+                last_write_succeeded = True
               except Exception as err:
                 logging.error("Failed to write data to remote: {}".format(str(err)))
 
-                if last_write_succeeded:
+                if last_write_succeeded and time.time() - service_start_time > snapshot_boot_grace_sec:
                     # Let's get a system device and write any useful logging information.
                     # Obviously this won't immediately succeed, but we can later help users debug errors.
                     system_device = System(remotestorage=remote, localstorage=local_storage, timesource=timesource, log_errors=True)
@@ -248,13 +261,21 @@ def main(args):
                       networkmanager_result = subprocess.run(['journalctl -u NetworkManager | tail -n 100'], shell=True, stdout=subprocess.PIPE)
                       networkmanager_string = networkmanager_result.stdout.decode('utf-8')
 
+                      watchdog_result = subprocess.run(['journalctl -t wifi-watchdog | tail -n 50'], shell=True, stdout=subprocess.PIPE)
+                      watchdog_string = watchdog_result.stdout.decode('utf-8')
+
+                      network_state_result = subprocess.run(['nmcli device show wlan0; echo; ip addr; echo; cat /etc/resolv.conf'], shell=True, stdout=subprocess.PIPE)
+                      network_state_string = network_state_result.stdout.decode('utf-8')
+
                       # Do not save HostAP logs, as these may contain sensitive information.
                       # hostap_result = subprocess.run(['journalctl -u hostap_config.service | tail -n 100'], shell=True, stdout=subprocess.PIPE)
                       # hohostap_string = hostap_result.stdout.decode('utf-8')
 
                       system_device._try_write("System", "error", "dmesg logs: \n" + dmesg_string +
                                                                   "\n simpleaq logs: \n" + simpleaq_string +
-                                                                  "\n networkmanager logs: \n" + networkmanager_string)
+                                                                  "\n networkmanager logs: \n" + networkmanager_string +
+                                                                  "\n wifi-watchdog logs: \n" + watchdog_string +
+                                                                  "\n network state: \n" + network_state_string)
 
                     except Exception:
                       logging.error("Failed to write error logs: {}".format(str(err)))
@@ -274,7 +295,7 @@ def main(args):
   # Now we've released all of the devices and finalized local storage.  It is safe to do a gracefull reboot.
   if do_reboot:
     logging.info("Detected request for graceful restart.  Restarting SimpleAQ services and hostapd now.")
-    os.system('systemctl restart {}'.format(os.getenv('hostap_config_service')))
+    subprocess.run(['systemctl', 'restart', os.getenv('hostap_config_service')])
     os.system('nmcli connection reload')
     # Check if SimpleAQ-AP is active and restart it
     os.system('nmcli connection show --active | grep -q "SimpleAQ-AP" && nmcli connection down SimpleAQ-AP && nmcli connection up SimpleAQ-AP || true')

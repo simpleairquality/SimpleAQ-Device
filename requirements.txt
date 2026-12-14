@@ -22,3 +22,4 @@ requests
 requests-toolbelt
 smbus
 gpsd-py3
+paho-mqtt==2.1.0

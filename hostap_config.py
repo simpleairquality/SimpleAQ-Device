@@ -2,7 +2,6 @@ from flask import Flask, render_template, request, make_response, Response, redi
 import dotenv
 import os
 import re
-import shlex
 import subprocess
 import sqlite3
 import logging
@@ -10,8 +9,25 @@ from localstorage.localsqlite import LocalSqlite
 
 import netifaces as ni
 
+import settings_safety
+from wifi_settings import get_psk, set_wifi_credentials
+
 app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
+
+# The web server logs each request line, query string and all, and anyone on the
+# setup wifi can read that log at /debug/hostap/.
+logging.getLogger('werkzeug').addFilter(settings_safety.QueryStringFilter())
+
+@app.before_request
+def read_settings():
+  """Reads the environment file again before each request.  systemd read it
+  when this service started, but the Bluetooth setup writes it while the page
+  is up, and this service restarts only at the end of the recorder's next
+  cycle.  A page showing the old values would write them back when saved."""
+  env_file = os.getenv('env_file')
+  if env_file and os.path.exists(env_file):
+    dotenv.load_dotenv(env_file, override=True)
 
 def get_mac(interface='wlan0'):
   return ni.ifaddresses(interface)[ni.AF_LINK][0]['addr']
@@ -31,61 +47,6 @@ def get_wifi_field(field):
     except subprocess.CalledProcessError as e:
         app.logger.error(str(e))
     return ""
-
-def set_wifi_credentials(ssid, psk, connection_name="Wifi"):
-    """
-    Set or update the Wi-Fi credentials (SSID and PSK) for a connection.
-
-    Parameters:
-        ssid (str): The SSID of the Wi-Fi network.
-        psk (str): The password for the Wi-Fi network.
-        connection_name (str): The name of the connection profile (optional).
-                               If not provided, defaults to the SSID.
-    """
-    if not connection_name:
-        connection_name = ssid  # Use SSID as connection name if none provided
-
-    try:
-        if psk:
-          # Connection better already exist, update the SSID and PSK
-          subprocess.run(
-              ["nmcli", "connection", "modify", connection_name,
-               "802-11-wireless.ssid", ssid,
-               "802-11-wireless-security.key-mgmt", "wpa-psk",
-               "connection.autoconnect", "yes",
-               "connection.autoconnect-retries", "0",
-               "802-11-wireless.powersave", "2",
-               "802-11-wireless.band", "bg",
-               "802-11-wireless-security.psk", psk,
-               "802-11-wireless-security.psk-flags", "0",
-               "ipv4.dns-priority", "-100",
-               "ipv4.route-metric", "100"],
-              check=True,
-              )
-        else:
-          # If no password is provided, connect without one.
-          subprocess.run(
-              ["nmcli", "connection", "modify", connection_name,
-               "802-11-wireless.ssid", ssid,
-               "802-11-wireless.band", "bg",
-               "connection.autoconnect", "yes",
-               "connection.autoconnect-retries", "0",
-               "802-11-wireless.powersave", "2",
-               "ipv4.dns-priority", "-100",
-               "ipv4.route-metric", "100"],
-              check=True,
-              )
-
-          subprocess.run(
-              ["nmcli", "connection", "modify", connection_name,
-               "remove", "802-11-wireless-security"],
-              check=True,
-          )
-
-
-
-    except subprocess.CalledProcessError as e:
-        app.logger.error(str(e))
 
 @app.route('/')
 def main():
@@ -112,14 +73,16 @@ def main():
       warn_message=warn_message,
       num_data_points=num_data_points,
       local_wifi_network=local_ssid,
-      local_wifi_password=local_psk,
+      # Never the saved secrets themselves: anyone who joins the setup wifi can
+      # read this page.  See settings_safety.SAVED.
+      local_wifi_password=settings_safety.shown(local_psk),
       endpoint_type_simpleaq="selected" if os.getenv('endpoint_type') == "SIMPLEAQ" else "",
       endpoint_type_influxdb="selected" if os.getenv('endpoint_type') == "INFLUXDB" else "",
       influx_options_disabled="" if os.getenv('endpoint_type') == "INFLUXDB" else "disabled",
       simpleaq_logo='static/simpleaq_logo.png',
       influx_org=os.getenv('influx_org'),
       influx_bucket=os.getenv('influx_bucket'),
-      influx_token=os.getenv('influx_token'),
+      influx_token=settings_safety.shown(os.getenv('influx_token'), settings_safety.TOKEN_PLACEHOLDERS),
       influx_server=os.getenv('influx_server'),
       simpleaq_interval=os.getenv('simpleaq_interval'),
       simpleaq_hostapd_name=os.getenv('simpleaq_hostapd_name'),
@@ -129,6 +92,13 @@ def main():
       max_backlog_writes=os.getenv('max_backlog_writes'),
       detected_devices=os.getenv('detected_devices'),
       i2c_bus=os.getenv('i2c_bus'),
+      mqtt_host=os.getenv('mqtt_host', ''),
+      mqtt_port=os.getenv('mqtt_port', ''),
+      mqtt_username=os.getenv('mqtt_username', ''),
+      # Never the password itself: anyone who joins the setup wifi can read this page.
+      mqtt_password_set=bool(os.getenv('mqtt_password')),
+      mqtt_tls_on=('selected' if os.getenv('mqtt_tls') == '1' else ''),
+      homeassistant_discovery_prefix=os.getenv('homeassistant_discovery_prefix', ''),
       mac_addr=str(get_mac()))
 
 @app.route('/simpleaq.ndjson', methods=('GET',))
@@ -181,28 +151,35 @@ def download():
 
   return Response(generate(db_conn, cursor), mimetype='application/x-ndjson')
 
-def get_psk(ssid, password):
-  cmd = f"wpa_passphrase {shlex.quote(ssid)} {shlex.quote(password)}"
-  psk_output = subprocess.check_output(cmd, shell=True, text=True)
-
-  # Extract the 'psk=' line that is *not* the commented passphrase
-  psk_line = next(line for line in psk_output.splitlines() if line.strip().startswith("psk=") and not line.strip().startswith("#"))
-  psk_value = psk_line.split("=", 1)[1]
-
-  return psk_value
-
-@app.route('/update/', methods=('GET',))
+@app.route('/update/', methods=('GET', 'POST'))
 def update():
+  # The settings page posts its form, so the secrets aren't in the address.
+  # GET stays for the website's guided setup and the SimpleAQ app.
+  params = request.form if request.method == 'POST' else request.args
+
+  # Refuse the whole request, changing nothing, if any value could change the
+  # meaning of the files and commands it ends up in.  See settings_safety.py.
+  problems = settings_safety.update_problems(params)
+  if problems:
+    app.logger.warning('Refused settings: %s', ' '.join(problems))
+    response = make_response('Nothing was changed.\n\n' + '\n'.join(problems) + '\n', 400)
+    response.mimetype = 'text/plain'
+    return response
+
   new_local_wifi_psk = None
   
-  new_local_wifi_network = request.args.get('local_wifi_network')
-  new_local_wifi_password = request.args.get('local_wifi_password')
-  original_local_wifi_network = request.args.get('original_local_wifi_network')
-  original_local_wifi_password = request.args.get('original_local_wifi_password')
+  new_local_wifi_network = params.get('local_wifi_network')
+  new_local_wifi_password = params.get('local_wifi_password')
+  original_local_wifi_network = params.get('original_local_wifi_network')
+  original_local_wifi_password = params.get('original_local_wifi_password')
 
   # Check if WiFi settings changed
   wifi_changed = (new_local_wifi_network != original_local_wifi_network or
                   new_local_wifi_password != original_local_wifi_password)
+  if new_local_wifi_password == settings_safety.SAVED:
+    # The page's stand-in for the saved password, sent back as it was, on the
+    # same network (update_problems refuses it with a new one): keep it.
+    wifi_changed = False
 
   if wifi_changed and new_local_wifi_network:
     if new_local_wifi_password == '':
@@ -230,35 +207,47 @@ def update():
   no_quote_keys = ['simpleaq_hostapd_name', 'simpleaq_hostapd_password']
 
   for key in keys:
-    if key in request.args.keys():
-      dotenv.set_key(os.getenv('env_file'), key, request.args.get(key),
+    # SAVED is the page's stand-in for the saved token: keep that.
+    if key in params.keys() and params.get(key) != settings_safety.SAVED:
+      dotenv.set_key(os.getenv('env_file'), key, params.get(key),
                      quote_mode='never' if key in no_quote_keys else 'always')
+
+  # Home Assistant (MQTT).  Only what is sent is changed, so the app's and the
+  # website's setup requests, which don't send these, leave them alone.
+  for key in ['mqtt_host', 'mqtt_port', 'mqtt_username', 'mqtt_tls',
+              'homeassistant_discovery_prefix']:
+    if key in params.keys():
+      dotenv.set_key(os.getenv('env_file'), key, params.get(key), quote_mode='always')
+
+  # The page never shows the stored password, so its field comes back empty
+  # unless a new one was typed: empty keeps it.  Clearing the user name clears it.
+  if params.get('mqtt_password'):
+    dotenv.set_key(os.getenv('env_file'), 'mqtt_password', params.get('mqtt_password'),
+                   quote_mode='always')
+  elif params.get('mqtt_username') == '':
+    dotenv.set_key(os.getenv('env_file'), 'mqtt_password', '', quote_mode='always')
 
   # Checkbox needs to be handled separately.
   dotenv.set_key(
       os.getenv('env_file'),
       'simpleaq_hostapd_hide_ssid',
-      request.args.get('simpleaq_hostapd_hide_ssid', '0'),
+      params.get('simpleaq_hostapd_hide_ssid', '0'),
       quote_mode='never')
 
   # Update hostapd settings if requested.  It will be rebooted by SimpleAQ services.
   nm_connection_file = '/etc/NetworkManager/system-connections/simpleaq-ap.nmconnection'
 
-  if request.args.get('simpleaq_hostapd_name'):
-    os.system(r'sed -i "s/^ssid=.*/ssid={}/" {}'.format(
-        request.args.get('simpleaq_hostapd_name'),
-        nm_connection_file
-    ))
-
-  if request.args.get('simpleaq_hostapd_password') is not None:
-    os.system(r'sed -i "s/^psk=.*/psk={}/" {}'.format(
-        request.args.get('simpleaq_hostapd_password'),
-        nm_connection_file
-    ))
-    connection_updated = True
+  # The values were checked above; they are written as they are, with no shell.
+  ap_values = {}
+  if params.get('simpleaq_hostapd_name'):
+    ap_values['ssid'] = params.get('simpleaq_hostapd_name')
+  if params.get('simpleaq_hostapd_password') is not None:
+    ap_values['psk'] = params.get('simpleaq_hostapd_password')
+  if ap_values:
+    settings_safety.set_keyfile_lines(nm_connection_file, ap_values)
 
   # Handle hidden SSID (0 = visible, 1 = hidden)
-  hide_ssid = request.args.get('simpleaq_hostapd_hide_ssid', '0')
+  hide_ssid = params.get('simpleaq_hostapd_hide_ssid', '0')
   if hide_ssid == '1':
     # Set to hidden=true or add if doesn't exist
     os.system(r'grep -q "^hidden=" {} && sed -i "s/^hidden=.*/hidden=true/" {} || sed -i "/^\[wifi\]/a hidden=true" {}'.format(
@@ -269,7 +258,8 @@ def update():
     os.system(r'sed -i "s/^hidden=.*/hidden=false/" {}'.format(nm_connection_file))
 
   # Schedule a Reboot.
-  os.system('touch {}'.format(os.getenv('reboot_status_file')))
+  with open(os.getenv('reboot_status_file'), 'a'):
+    pass
 
   # The user may never see this before the system restarts.
   return render_template('update.html')
@@ -314,6 +304,20 @@ def networkmanager():
 @app.route('/debug/hostap/')
 def hostap():
   result = subprocess.run(['journalctl', '-u', 'hostap_config.service'], stdout=subprocess.PIPE)
+  response = make_response(result.stdout, 200)
+  response.mimetype = 'text/plain'
+  return response
+
+@app.route('/debug/bluetooth/')
+def bluetooth():
+  result = subprocess.run(['journalctl', '-u', 'simpleaq_ble.service', '-u', 'bluetooth.service'], stdout=subprocess.PIPE)
+  response = make_response(result.stdout, 200)
+  response.mimetype = 'text/plain'
+  return response
+
+@app.route('/debug/wpa_supplicant/')
+def wpa_supplicant():
+  result = subprocess.run(['journalctl', '-u', 'wpa_supplicant.service'], stdout=subprocess.PIPE)
   response = make_response(result.stdout, 200)
   response.mimetype = 'text/plain'
   return response
