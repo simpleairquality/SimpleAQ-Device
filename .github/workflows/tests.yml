@@ -1,0 +1,31 @@
+name: Tests
+
+# Runs on pull requests too (unlike the image build), so contributors' changes
+# are tested; GitHub asks a maintainer to approve a first-time contributor's run.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+
+    # The image's Python (Debian bookworm).
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Install requirements
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install -r requirements.txt pytest==8.4.2
+
+    - name: Run the tests
+      run: python -m pytest -q
