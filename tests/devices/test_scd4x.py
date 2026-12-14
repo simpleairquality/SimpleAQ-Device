@@ -53,3 +53,43 @@ class TestScd4x(unittest.TestCase):
 
         self.assertEqual(sensor.I2C_ADDRESS, 0x62)
         mock_transceiver.transceive.assert_called_once()
+
+    def test_init_succeeds_when_the_device_misses_one_probe(self):
+        """A busy sensor can miss a probe; one miss must not hide it."""
+        with mock.patch.dict('sys.modules', {
+            'board': mock.MagicMock(),
+            'adafruit_scd4x': mock.MagicMock(),
+        }), mock.patch('time.sleep'):
+            from devices.scd4x import Scd4x
+
+            mock_transceiver = mock.MagicMock()
+            mock_transceiver.transceive.side_effect = [
+                (LinuxI2cTransceiver.STATUS_UNSPECIFIED_ERROR, OSError(121, 'Remote I/O error'), b''),
+                (LinuxI2cTransceiver.STATUS_OK, None, b''),
+            ]
+
+            Scd4x(remotestorage=None,
+                  localstorage=None,
+                  timesource=None,
+                  i2c_transceiver=mock_transceiver)
+
+        self.assertEqual(mock_transceiver.transceive.call_count, 2)
+
+    def test_a_missing_device_is_probed_a_few_times(self):
+        with mock.patch.dict('sys.modules', {
+            'board': mock.MagicMock(),
+            'adafruit_scd4x': mock.MagicMock(),
+        }), mock.patch('time.sleep'):
+            from devices.scd4x import Scd4x
+
+            mock_transceiver = mock.MagicMock()
+            mock_transceiver.transceive.return_value = (
+                LinuxI2cTransceiver.STATUS_UNSPECIFIED_ERROR, OSError(121, 'Remote I/O error'), b'')
+
+            with self.assertRaises(Exception):
+                Scd4x(remotestorage=None,
+                      localstorage=None,
+                      timesource=None,
+                      i2c_transceiver=mock_transceiver)
+
+        self.assertEqual(mock_transceiver.transceive.call_count, Scd4x.PROBE_ATTEMPTS)
