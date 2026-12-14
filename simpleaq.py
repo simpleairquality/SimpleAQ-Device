@@ -34,6 +34,8 @@ from remotestorage.dummystorage import DummyStorage
 from remotestorage.influxstorage import InfluxStorage
 from remotestorage.simpleaqstorage import SimpleAQStorage
 
+from home_assistant import HomeAssistantMqtt
+
 from timesources.systemtimesource import SystemTimeSource
 from timesources.synctimesource import SyncTimeSource
 
@@ -142,22 +144,35 @@ def _tail_lines(text, n):
   return "\n".join(text.splitlines()[-n:])
 
 
+def _output(command):
+  """What a command printed, run without a shell; '' if it could not run."""
+  try:
+    return subprocess.run(command, capture_output=True, text=True, timeout=60).stdout
+  except (OSError, subprocess.SubprocessError) as err:
+    return 'could not run {}: {}\n'.format(command[0], err)
+
+
 def _collect_diagnostic_logs():
   """Collect recent diagnostic logs without invoking a shell.
 
-  Runs dmesg, journalctl for simpleaq.service, and journalctl for NetworkManager
-  as list-argument subprocesses and returns the last 100 lines of each.
+  The last 100 lines of dmesg and of the simpleaq and NetworkManager services,
+  the last 50 of the wifi watchdog, and the wifi state.  journalctl is asked
+  for the last lines only, so it doesn't read the whole journal.
   """
-  dmesg_result = subprocess.run(['dmesg'], capture_output=True, text=True)
-  dmesg_string = _tail_lines(dmesg_result.stdout, 100)
-
-  simpleaq_result = subprocess.run(['journalctl', '-u', 'simpleaq.service'], capture_output=True, text=True)
-  simpleaq_string = _tail_lines(simpleaq_result.stdout, 100)
-
-  networkmanager_result = subprocess.run(['journalctl', '-u', 'NetworkManager'], capture_output=True, text=True)
-  networkmanager_string = _tail_lines(networkmanager_result.stdout, 100)
-
-  return dmesg_string, simpleaq_string, networkmanager_string
+  # Do not save HostAP logs, as these may contain sensitive information.
+  try:
+    with open('/etc/resolv.conf') as f:
+      resolv_conf = f.read()
+  except OSError as err:
+    resolv_conf = 'could not read /etc/resolv.conf: {}\n'.format(err)
+  return {
+      'dmesg': _tail_lines(_output(['dmesg']), 100),
+      'simpleaq': _output(['journalctl', '-u', 'simpleaq.service', '-n', '100', '--no-pager']),
+      'networkmanager': _output(['journalctl', '-u', 'NetworkManager', '-n', '100', '--no-pager']),
+      'wifi-watchdog': _output(['journalctl', '-t', 'wifi-watchdog', '-n', '50', '--no-pager']),
+      'network state': (_output(['nmcli', 'device', 'show', 'wlan0']) + '\n' +
+                        _output(['ip', 'addr']) + '\n' + resolv_conf),
+  }
 
 
 # This program loads environment variables only on boot.
@@ -191,7 +206,10 @@ def main(args):
     send_last_known_gps = True
 
   # This implicitly creates the database.
-  with LocalSqlite(os.getenv("sqlite_db_path")) as local_storage:
+  # Home Assistant, if set up, is told of each reading as the sensors save it;
+  # it never touches the backlog or the upload below.
+  with LocalSqlite(os.getenv("sqlite_db_path")) as local_storage, \
+       HomeAssistantMqtt.from_env() as home_assistant:
 
     interval = int(os.getenv('simpleaq_interval'))
 
@@ -202,7 +220,7 @@ def main(args):
         for device_object in device_objects:
           try:
             sensor = device_object(remotestorage=remote,
-                                   localstorage=local_storage,
+                                   localstorage=home_assistant.wrap(local_storage),
                                    timesource=timesource,
                                    interval=interval,
                                    i2c_transceiver=i2c_transceiver,
@@ -216,6 +234,11 @@ def main(args):
             return 1
 
         last_write_succeeded = True
+        # Suppress the failure snapshot early after service start: the first upload
+        # attempts routinely lose the race against wifi coming up at boot, and a
+        # snapshot of that tells us nothing.
+        service_start_time = time.time()
+        snapshot_boot_grace_sec = 300
 
         # This enteres a guaranteed-closing context manager for every sensors.
         # The Sen5X, for instance, requires that start_measurement is started at the beginning of a run and exited at the end.
@@ -243,7 +266,7 @@ def main(args):
 
             # All data is written exclusively from local storage.
             logging.info("Getting rows from local storage")
-            publish_rows = local_storage.getrecent(int(os.getenv("max_backlog_writes")))
+            publish_rows = local_storage.getbatch(int(os.getenv("max_backlog_writes")))
             data_json = [row[1] for row in publish_rows]
 
             logging.info("Attempting to write {} data points to remote.".format(len(data_json)))
@@ -256,20 +279,25 @@ def main(args):
                 logging.info("Deleting written rows.")
                 for row in publish_rows:
                   local_storage.deleterecord(row[0])
+
+                # Re-arm the failure snapshot so the next outage gets diagnostics too.
+                last_write_succeeded = True
               except Exception as err:
                 logging.error("Failed to write data to remote: {}".format(str(err)))
 
-                if last_write_succeeded:
+                if last_write_succeeded and time.time() - service_start_time > snapshot_boot_grace_sec:
                     # Let's get a system device and write any useful logging information.
                     # Obviously this won't immediately succeed, but we can later help users debug errors.
                     system_device = System(remotestorage=remote, localstorage=local_storage, timesource=timesource, log_errors=True)
 
                     try:
-                      dmesg_string, simpleaq_string, networkmanager_string = _collect_diagnostic_logs()
+                      logs = _collect_diagnostic_logs()
 
-                      system_device._try_write("System", "error", "dmesg logs: \n" + dmesg_string +
-                                                                          "\n simpleaq logs: \n" + simpleaq_string +
-                                                                          "\n networkmanager logs: \n" + networkmanager_string)
+                      system_device._try_write("System", "error", "dmesg logs: \n" + logs['dmesg'] +
+                                                                  "\n simpleaq logs: \n" + logs['simpleaq'] +
+                                                                  "\n networkmanager logs: \n" + logs['networkmanager'] +
+                                                                  "\n wifi-watchdog logs: \n" + logs['wifi-watchdog'] +
+                                                                  "\n network state: \n" + logs['network state'])
 
                     except Exception:
                       logging.error("Failed to write error logs: {}".format(str(err)))

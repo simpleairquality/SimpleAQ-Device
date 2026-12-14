@@ -254,9 +254,9 @@ class DFRobot_MultiGasSensor(object):
     elif self.gastype == DFRobot_GasType.H2:
       if (self.temp > -20) and (self.temp <= 20):
         Con = Con / (0.0074 * self.temp + 0.7) - 5
-      if (self.temp > 20) and (self.temp <= 40):
+      elif (self.temp > 20) and (self.temp <= 40):
         Con = Con / (0.025 * self.temp + 0.3) - 5
-      if (self.temp > 40) and (self.temp <= 60):
+      elif (self.temp > 40) and (self.temp <= 60):
         Con = Con / (0.001 * self.temp + 0.9) - (0.75 * self.temp-25)
       else:
         logging.info("DFRobot MultiGas {} out of nominal operating temperature range (currently {}C).".format(self.gastype, self.temp))
@@ -663,9 +663,9 @@ class DFRobotMultiGas(Sensor):
         try:
           result = self._try_write('DFRobotMultiGas{}'.format(self.sensor.gastype), 'temperature_C', self.sensor.temp) or result
         except Exception as err:
-          self._try_write_error('DFRobotMultiGas{}'.format(self.sensor.gastype), 'temperature_C'.format(self.sensor.gastype, self.sensor.gasunits), str(err))
+          self._try_write_error('DFRobotMultiGas{}'.format(self.sensor.gastype), 'temperature_C', str(err))
           result = self.name
-          logging.err("DFRobot Multi Gas {} failed to get temperature!".format(self.sensor.gastype))
+          logging.error("DFRobot Multi Gas {} failed to get temperature!".format(self.sensor.gastype))
       else:
         logging.error("Unable to determine gas type or units on DFRobotMultiGas{} sensor on {}".format(self.dip, self.address))
         result = self.name 
