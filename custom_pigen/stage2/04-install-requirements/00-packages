@@ -13,3 +13,7 @@ userconf-pi
 gpsd
 gpsd-clients
 chrony
+bluez
+pi-bluetooth
+python3-dbus
+python3-gi

@@ -11,7 +11,8 @@ on:
 #        I'd love to find a way to not have so much repetition between these configurations.
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which has no qemu-user-static package.
+    runs-on: ubuntu-24.04
     steps:
     - name: List Available Space
       run: |
@@ -24,14 +25,14 @@ jobs:
         sudo apt install -y coreutils quilt parted qemu-user-static debootstrap zerofree zip dosfstools libarchive-tools libcap2-bin grep rsync xz-utils file git curl bc qemu-utils kpartx gpg
 
     - name: Checkout SimpleAQ-Device
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
       with:
         path: SimpleAQ-Device
 
     # We will periodically have to update PiGen to a newer version.
     # Because we've been broken by them in the past, we pin the version to prevent us from being broken by them.
     - name: Checkout PiGen
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
       with:
         repository: 'RPi-Distro/pi-gen'
         path: PiGen
@@ -100,7 +101,8 @@ jobs:
         path: PiGen/deploy/${{ steps.imagefile.outputs.imagefile }}
 
   build_debug:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which has no qemu-user-static package.
+    runs-on: ubuntu-24.04
     steps:
     - name: List Available Space
       run: |
@@ -113,14 +115,14 @@ jobs:
         sudo apt install -y coreutils quilt parted qemu-user-static debootstrap zerofree zip dosfstools libarchive-tools libcap2-bin grep rsync xz-utils file git curl bc qemu-utils kpartx gpg pigz
 
     - name: Checkout SimpleAQ-Device
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
       with:
         path: SimpleAQ-Device
 
     # We will periodically have to update PiGen to a newer version.
     # Because we've been broken by them in the past, we pin the version to prevent us from being broken by them.
     - name: Checkout PiGen
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
       with:
         repository: 'RPi-Distro/pi-gen'
         path: PiGen
