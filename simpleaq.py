@@ -186,6 +186,17 @@ def restart_setup_wifi():
       subprocess.run(['nmcli', 'connection', 'up', SETUP_WIFI])
 
 
+def next_cycle_start(previous_start, interval, now):
+  """When the next reading cycle starts.
+
+  One interval after the previous start, so the time a cycle takes doesn't add
+  up over the day.  A cycle that ran longer than the interval (a slow upload,
+  say) is followed by the next one straight away, and the schedule restarts
+  from there, rather than by a burst of cycles to catch up.
+  """
+  return max(previous_start + interval, now)
+
+
 # This program loads environment variables only on boot.
 # If the environment variables change for any reason, the systemd service
 # will have to be restarted.
@@ -259,9 +270,8 @@ def main(args):
             stack.enter_context(sensor)
 
           do_reboot = False
-          next_time = time.time()
+          cycle_start = time.time()
           while not do_reboot:
-            next_time += interval
 
             timesource.set_time(datetime.datetime.now())
             result_failure = [sensor.publish() for sensor in sensors]
@@ -318,9 +328,9 @@ def main(args):
             else:
               logging.info("No data to write!")
 
-            # Wait until the next scheduled interval to avoid cumulative drift.
-            sleep_for = max(0.0, next_time - time.time())
-            time.sleep(sleep_for)
+            # Wait until the next cycle is due (see next_cycle_start).
+            cycle_start = next_cycle_start(cycle_start, interval, time.time())
+            time.sleep(max(0.0, cycle_start - time.time()))
 
             # We attempt to reboot gracefully, at a time when we've released all of the buses,
             # to prevent inadvertently causing bus stuckness.
