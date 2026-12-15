@@ -30,6 +30,11 @@ VALUE_NAMES = (SSID, PASSWORD, TOKEN, DEVICE_ID, SERVER)
 # as on ESP32 devices.
 GRACE_SECONDS = 0.75
 
+# A sealed message (ble_seal.py) begins with its version and its length, so the
+# device knows when all of a long one has arrived.
+SEALED_HEADER_BYTES = 3
+MAX_SEALED_BYTES = 512
+
 MAX_VALUE_BYTES = 512
 CONTROL_CHARACTERS_RE = re.compile(r'[\x00-\x1f\x7f]')
 SERVER_RE = re.compile(r'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?')
@@ -152,8 +157,11 @@ class SetupSession:
   is called whenever the status changes, on whichever thread changed it.
   """
 
-  def __init__(self, system, call_later, run_in_background, log=None, on_status=None):
+  def __init__(self, system, call_later, run_in_background, log=None, on_status=None, opener=None):
+    """`opener(message)` returns the values in a sealed message as a dict of
+    strings, or raises ValueError (ble_seal.KeyPair.open on a device)."""
     self.system = system
+    self.opener = opener
     self.call_later = call_later
     self.run_in_background = run_in_background
     self.log = log or (lambda message: None)
@@ -166,6 +174,7 @@ class SetupSession:
   def _clear(self):
     self.values = {}
     self.pending = False
+    self.sealed = b''
 
   def write(self, name, data, offset=0):
     """A value written over Bluetooth, as bytes.  A long value can arrive in
@@ -182,6 +191,48 @@ class SetupSession:
       if not self.pending and self.values.get(SSID) and self.values.get(TOKEN):
         self.pending = True
         self.call_later(GRACE_SECONDS, self._start)
+
+  def write_sealed(self, data, offset=0):
+    """Part or all of a sealed message.  Once all of it has arrived it is
+    opened and, if it holds a wifi network and a token, starts an attempt."""
+    if self.opener is None:
+      raise KeyError('sealed')
+    if offset + len(data) > MAX_SEALED_BYTES:
+      raise ValueError('the sealed message is too long')
+    with self.lock:
+      if self.busy:
+        raise Busy()
+      if offset > len(self.sealed):
+        self.sealed = b''      # its start was lost (a disconnection): drop the rest
+        return
+      self.sealed = (self.sealed[:offset] if offset else b'') + bytes(data)
+      if len(self.sealed) < SEALED_HEADER_BYTES:
+        return
+      length = int.from_bytes(self.sealed[1:SEALED_HEADER_BYTES], 'big')
+      if len(self.sealed) < length:
+        return
+      message = self.sealed
+      self._clear()
+      self.busy = True
+      self.status = CONNECTING
+    try:
+      opened = self.opener(message)
+    except ValueError as error:
+      self._end(INVALID, 'Refused: the sealed settings could not be opened ({})'.format(error))
+      return
+    received = {name: value.encode('utf-8') for name, value in opened.items() if name in VALUE_NAMES}
+    if not received.get(SSID) or not received.get(TOKEN):
+      self._end(INVALID, 'Refused: the sealed settings have no wifi network or no token')
+      return
+    self.on_status(CONNECTING)
+    self.run_in_background(lambda: self._attempt(received))
+
+  def _end(self, status, message):
+    with self.lock:
+      self.status = status
+      self.busy = False
+    self.log(message)
+    self.on_status(status)
 
   def _start(self):
     with self.lock:
