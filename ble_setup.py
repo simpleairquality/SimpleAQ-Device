@@ -13,7 +13,11 @@ agreed with this device (ble_seal.py), so the wifi password and token can't be
 overheard.  There is no Bluetooth pairing: pairing leaves keys on both sides,
 and once one side loses its key (a phone told to forget the device, a device
 that was reflashed) phones ask to pair again or fail outright.  So this device
-forgets any pairing it has and doesn't let new ones be stored.
+forgets any pairing it has and doesn't let new ones be stored.  bluetoothd is
+set up for this in the image (custom_pigen/.../03-run.sh): a private address,
+so that phones holding a pairing from older firmware don't recognise the
+device and try its old key, and no Enhanced ATT, whose channels would make
+bluetoothd ask phones to pair.
 
 What happens to the settings is decided in ble_setup_session.py and done in
 pi_setup_system.py.

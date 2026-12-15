@@ -130,9 +130,17 @@ has no screen to show a code on.  It does better than the legacy pairing
 phones were seen to use with the Pi, which a listener present while they pair
 can break.
 
-A phone that paired with older firmware still holds that pairing, and asks to
-pair again when it next connects (seen on Android: the phone tries the old key
-on its own as soon as it connects); the device refuses.
+A phone that paired with older firmware still holds that pairing, under the
+device's fixed Bluetooth address.  Connecting there, it asks to encrypt with
+the old key, and when the device has none, Android 17 tries to pair again by
+itself and drops the connection once that is refused.  So the device advertises
+under a private address instead (`Privacy = device` in
+`/etc/bluetooth/main.conf`), new at every start and every 15 minutes, which no
+phone can match to an old pairing: the device never gave out the key that
+would.  Enhanced ATT is off (`Channels = 1`) because its extra channels need an
+encrypted link: bluetoothd opens them towards the phone and, refused, asks the
+phone to pair, which Android shows as a pairing request.  Both were found with
+a Pixel 7a holding a pairing from the firmware of December 13, 2026.
 
 **ESP32:** writes are not encrypted yet, so the wifi password can be overheard
 by a nearby listener while it is sent.
