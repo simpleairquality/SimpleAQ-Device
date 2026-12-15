@@ -85,8 +85,9 @@ EOF
 # Bluetooth is used only for setup, which is Bluetooth Low Energy.  Without
 # classic Bluetooth a phone cannot pick the wrong transport when it connects.
 #
-# Privacy: the device advertises under a private address, new at every start
-# and every 15 minutes, instead of its fixed one.  A phone that paired with
+# Privacy: the device advertises under a private address instead of its fixed
+# one, new at every start (the kernel renews it after 15 minutes, and the new
+# one is used once the current connection ends).  A phone that paired with
 # this device under older firmware keeps keys for the fixed address, and when
 # it connects there it asks to encrypt with them; the device has no keys, so
 # Android then tries to pair again by itself and drops the connection when

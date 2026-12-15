@@ -135,9 +135,13 @@ device's fixed Bluetooth address.  Connecting there, it asks to encrypt with
 the old key, and when the device has none, Android 17 tries to pair again by
 itself and drops the connection once that is refused.  So the device advertises
 under a private address instead (`Privacy = device` in
-`/etc/bluetooth/main.conf`), new at every start and every 15 minutes, which no
-phone can match to an old pairing: the device never gave out the key that
-would.  Enhanced ATT is off (`Channels = 1`) because its extra channels need an
+`/etc/bluetooth/main.conf`), which no phone can match to an old pairing: the
+device never gave out the key that would.  The address is new at every start;
+the kernel renews it after 15 minutes, and the new one is used once the current
+connection ends (seen on the test Pi: unchanged through 17 minutes of
+advertising, new the moment a connection ended).  A phone or computer can't
+connect again to the old address after that; the website then asks for the
+device to be chosen again.  Enhanced ATT is off (`Channels = 1`) because its extra channels need an
 encrypted link: bluetoothd opens them towards the phone and, refused, asks the
 phone to pair, which Android shows as a pairing request.  Both were found with
 a Pixel 7a holding a pairing from the firmware of December 13, 2026.
