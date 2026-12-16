@@ -53,7 +53,8 @@ to by whether the service has the Key characteristic.
 | `CONNECTING` | Trying the wifi network, then checking the token. |
 | `CONNECTED` | Joined the network and reached the server the device uploads to (www.simpleaq.org on ESP32 devices; on a Raspberry Pi, the one it was given, or the one it had).  The settings are saved. |
 | `NO_INTERNET` | Joined the network but could not reach that server.  The settings are saved; data is kept and sent once the server can be reached. |
-| `WIFI_FAILED` | Could not join the network: wrong name or password, out of range, or a 5 GHz network.  Nothing was saved. |
+| `WIFI_NOT_FOUND` | Could not join the network, and it was not in the device's scans: out of range, on 5 GHz only (SimpleAQ devices join on 2.4 GHz), or not the name typed.  Nothing was saved. |
+| `WIFI_FAILED` | Could not join a network the device did see, most often because of a wrong password.  Nothing was saved. |
 | `LOCKED` | The device already reports as a SimpleAQ device and the token sent does not prove ownership of it.  Nothing was saved. |
 | `INVALID` | Raspberry Pi only: a value was refused (a line break or other control character, or a password of the wrong length), or the sealed message did not open (made for an older key, changed on the way, or without a wifi network or token).  Nothing was saved. |
 | `FAILED` | Raspberry Pi only: something unexpected went wrong.  Nothing was saved. |

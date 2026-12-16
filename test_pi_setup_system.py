@@ -35,6 +35,10 @@ elif args[:2] == ['connection', 'add']:
   open(log + '.test-exists', 'w').close()
 elif args[:2] == ['connection', 'delete']:
   os.remove(log + '.test-exists')
+elif args[:3] == ['-t', '-e', 'no'] and 'list' in args:
+  if os.path.exists(log + '.scan-fails'):
+    sys.exit(8)
+  print(open(log + '.scan').read() if os.path.exists(log + '.scan') else '', end='')
 elif 'up' in args and 'SimpleAQ-Setup-Test' in args and os.path.exists(log + '.fail-up'):
   print('Error: Connection activation failed: Secrets were required, but not provided', file=sys.stderr)
   sys.exit(4)
@@ -171,6 +175,28 @@ class PiSystemTest(unittest.TestCase):
     open(self.log + '.fail-up', 'w').close()
     self.assertFalse(self.system.try_wifi('Home Network', 'wrong password'))
     self.assertFalse(self.wifi_brought_up())
+
+  def scan(self, text):
+    with open(self.log + '.scan', 'w') as f:
+      f.write(text)
+
+  def test_sees_wifi_on_2_4_ghz_only(self):
+    self.scan('Home Network:2437 MHz\nUpstairs:5180 MHz\nUpstairs-2G:2412 MHz\nGuest: net:2462 MHz\n:2412 MHz\n')
+    self.assertTrue(self.system.sees_wifi('Home Network'))
+    self.assertTrue(self.system.sees_wifi('Guest: net'))     # colons in a name
+    self.assertFalse(self.system.sees_wifi('Upstairs'))      # 5 GHz only: the device can't use it
+    self.assertFalse(self.system.sees_wifi('Home Netwrok'))
+    self.assertFalse(self.system.sees_wifi('home network'))  # names are case-sensitive
+    listed = [c for c in self.commands() if 'list' in c][0]
+    self.assertEqual(listed[-4:], ['ifname', 'wlan0', '--rescan', 'no'])   # the last scans, not a new one
+
+  def test_sees_wifi_when_the_scans_cant_be_read(self):
+    open(self.log + '.scan-fails', 'w').close()
+    self.assertTrue(self.system.sees_wifi('Anything'))
+
+  def test_sees_nothing_when_no_network_is_listed(self):
+    self.scan('')
+    self.assertFalse(self.system.sees_wifi('Home Network'))
 
   def test_save(self):
     os.chmod(self.env_file, 0o644)

@@ -6,9 +6,10 @@ import ble_setup_session as s
 
 
 class FakeSystem:
-  def __init__(self, current=None, wifi_ok=True, internet=True, cloud=None, online_before=False):
+  def __init__(self, current=None, wifi_ok=True, internet=True, cloud=None, online_before=False, sees=True):
     self._current = current or s.Current()
     self.wifi_ok = wifi_ok
+    self.sees = sees
     self._internet = internet
     self.online_before = online_before
     self.tried = False
@@ -24,6 +25,10 @@ class FakeSystem:
     self.calls.append(('try_wifi', ssid, password))
     self.tried = True
     return self.wifi_ok
+
+  def sees_wifi(self, ssid):
+    self.calls.append(('sees_wifi', ssid))
+    return self.sees
 
   def forget_tried_wifi(self):
     self.calls.append(('forget_tried_wifi',))
@@ -88,6 +93,18 @@ class AttemptTest(unittest.TestCase):
     system = FakeSystem(wifi_ok=False)
     self.assertEqual(s.attempt(values(), system), s.WIFI_FAILED)
     self.assertIsNone(system.saved)
+
+  def test_a_network_it_cannot_see_is_not_found(self):
+    # Out of range, on 5 GHz only, or a typo: told apart from a wrong password.
+    system = FakeSystem(wifi_ok=False, sees=False)
+    self.assertEqual(s.attempt(values(), system), s.WIFI_NOT_FOUND)
+    self.assertIn(('sees_wifi', 'Home Network'), system.calls)
+    self.assertIsNone(system.saved)
+
+  def test_a_network_that_joins_is_not_looked_for(self):
+    system = FakeSystem(sees=False)
+    self.assertEqual(s.attempt(values(), system), s.CONNECTED)
+    self.assertNotIn('sees_wifi', [c[0] for c in system.calls])
 
   def test_open_network(self):
     system = FakeSystem()

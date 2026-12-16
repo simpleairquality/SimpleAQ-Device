@@ -13,6 +13,7 @@ IDLE = 'IDLE'
 CONNECTING = 'CONNECTING'
 CONNECTED = 'CONNECTED'
 NO_INTERNET = 'NO_INTERNET'
+WIFI_NOT_FOUND = 'WIFI_NOT_FOUND'
 WIFI_FAILED = 'WIFI_FAILED'
 LOCKED = 'LOCKED'
 INVALID = 'INVALID'
@@ -131,7 +132,10 @@ def attempt(values, system):
     owner = True
 
   if not system.try_wifi(values[SSID], values.get(PASSWORD) or ''):
-    return WIFI_FAILED
+    # The device only uses 2.4 GHz.  A network it didn't see there is out of
+    # range, on 5 GHz only, or not the name typed; one it did see was refused
+    # for some other reason, most often the password.
+    return WIFI_FAILED if system.sees_wifi(values[SSID]) else WIFI_NOT_FOUND
 
   if not owner and not authorized(current, device_id, token, system.check_with_simpleaq):
     system.forget_tried_wifi()

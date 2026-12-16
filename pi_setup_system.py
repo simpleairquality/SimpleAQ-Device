@@ -132,6 +132,25 @@ class PiSystem:
       return False
     return True
 
+  def sees_wifi(self, ssid):
+    """Whether a network called `ssid` was in the device's last scans on
+    2.4 GHz, the band it joins on (802-11-wireless.band bg above).  True when
+    the scans can't be read, so that a failure is never put down to a network
+    that may have been there."""
+    listed = _run(['nmcli', '-t', '-e', 'no', '-f', 'SSID,FREQ', 'device', 'wifi', 'list',
+                   'ifname', WIFI_INTERFACE, '--rescan', 'no'])
+    if listed.returncode != 0:
+      return True
+    for line in listed.stdout.splitlines():
+      name, _, frequency = line.rpartition(':')   # a name may hold colons; the frequency doesn't
+      try:
+        mhz = int(frequency.split()[0])
+      except (IndexError, ValueError):
+        continue
+      if name == ssid and mhz < 3000:
+        return True
+    return False
+
   def forget_tried_wifi(self):
     """Drops the temporary profile and goes back to the network the device had."""
     self._delete_test_connection()
