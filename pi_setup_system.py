@@ -10,7 +10,6 @@ profile is only changed once the network has been joined and the sender has
 shown they own the device.
 """
 
-import configparser
 import json
 import logging
 import os
@@ -133,6 +132,25 @@ class PiSystem:
       return False
     return True
 
+  def sees_wifi(self, ssid):
+    """Whether a network called `ssid` was in the device's last scans on
+    2.4 GHz, the band it joins on (802-11-wireless.band bg above).  True when
+    the scans can't be read, so that a failure is never put down to a network
+    that may have been there."""
+    listed = _run(['nmcli', '-t', '-e', 'no', '-f', 'SSID,FREQ', 'device', 'wifi', 'list',
+                   'ifname', WIFI_INTERFACE, '--rescan', 'no'])
+    if listed.returncode != 0:
+      return True
+    for line in listed.stdout.splitlines():
+      name, _, frequency = line.rpartition(':')   # a name may hold colons; the frequency doesn't
+      try:
+        mhz = int(frequency.split()[0])
+      except (IndexError, ValueError):
+        continue
+      if name == ssid and mhz < 3000:
+        return True
+    return False
+
   def forget_tried_wifi(self):
     """Drops the temporary profile and goes back to the network the device had."""
     self._delete_test_connection()
@@ -214,35 +232,3 @@ def env_file():
 
 def info_json(system):
   return json.dumps(system.info(), separators=(',', ':'))
-
-
-# BlueZ's key types for a Bluetooth Low Energy long-term key (the
-# "Authenticated" value stored with it).
-_LTK_KINDS = {
-    '0': 'legacy pairing (a listener present while pairing could recover the key)',
-    '1': 'legacy pairing, authenticated',
-    '2': 'LE Secure Connections',
-    '3': 'LE Secure Connections, authenticated',
-}
-
-
-def bluetooth_pairing_kind(adapter_address, device_address, root='/var/lib/bluetooth'):
-  """How a phone or computer paired with this Pi, from the key bluetoothd stored.
-
-  LE Secure Connections keeps the link private from a listener even with
-  "just works" pairing; legacy pairing does not.  A device that paired without
-  bonding leaves no key, and then nothing can be said."""
-  path = os.path.join(root, adapter_address.upper(), device_address.upper(), 'info')
-  info = configparser.ConfigParser(interpolation=None, strict=False)
-  try:
-    with open(path) as f:
-      info.read_file(f)
-  except (OSError, configparser.Error):
-    return 'not recorded (no stored key)'
-  # Secure Connections leaves one key; legacy pairing also stores the Pi's own
-  # key, under a name that changed in BlueZ 5.62.
-  for section in ('LongTermKey', 'PeripheralLongTermKey', 'SlaveLongTermKey'):
-    if info.has_option(section, 'Authenticated'):
-      value = info.get(section, 'Authenticated').strip()
-      return _LTK_KINDS.get(value, 'unknown key type ' + value)
-  return 'not recorded (no long-term key)'

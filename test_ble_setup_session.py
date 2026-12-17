@@ -6,9 +6,10 @@ import ble_setup_session as s
 
 
 class FakeSystem:
-  def __init__(self, current=None, wifi_ok=True, internet=True, cloud=None, online_before=False):
+  def __init__(self, current=None, wifi_ok=True, internet=True, cloud=None, online_before=False, sees=True):
     self._current = current or s.Current()
     self.wifi_ok = wifi_ok
+    self.sees = sees
     self._internet = internet
     self.online_before = online_before
     self.tried = False
@@ -24,6 +25,10 @@ class FakeSystem:
     self.calls.append(('try_wifi', ssid, password))
     self.tried = True
     return self.wifi_ok
+
+  def sees_wifi(self, ssid):
+    self.calls.append(('sees_wifi', ssid))
+    return self.sees
 
   def forget_tried_wifi(self):
     self.calls.append(('forget_tried_wifi',))
@@ -88,6 +93,18 @@ class AttemptTest(unittest.TestCase):
     system = FakeSystem(wifi_ok=False)
     self.assertEqual(s.attempt(values(), system), s.WIFI_FAILED)
     self.assertIsNone(system.saved)
+
+  def test_a_network_it_cannot_see_is_not_found(self):
+    # Out of range, on 5 GHz only, or a typo: told apart from a wrong password.
+    system = FakeSystem(wifi_ok=False, sees=False)
+    self.assertEqual(s.attempt(values(), system), s.WIFI_NOT_FOUND)
+    self.assertIn(('sees_wifi', 'Home Network'), system.calls)
+    self.assertIsNone(system.saved)
+
+  def test_a_network_that_joins_is_not_looked_for(self):
+    system = FakeSystem(sees=False)
+    self.assertEqual(s.attempt(values(), system), s.CONNECTED)
+    self.assertNotIn('sees_wifi', [c[0] for c in system.calls])
 
   def test_open_network(self):
     system = FakeSystem()
@@ -238,6 +255,105 @@ class SessionTest(unittest.TestCase):
   def test_values_too_long_are_refused(self):
     with self.assertRaises(ValueError):
       self.session.write(s.TOKEN, b'x' * (s.MAX_VALUE_BYTES + 1))
+
+
+
+def fake_sealed(values):
+  """A message for fake_opener: the sealed format's header around plain JSON
+  (the real encryption is tested in test_ble_seal.py)."""
+  body = __import__('json').dumps(values).encode('utf-8')
+  return b'\x01' + (3 + len(body)).to_bytes(2, 'big') + body
+
+
+def fake_opener(message):
+  if message[:1] != b'\x01':
+    raise ValueError('does not open')
+  return __import__('json').loads(message[3:].decode('utf-8'))
+
+
+class SealedSessionTest(unittest.TestCase):
+
+  def setUp(self):
+    self.later = []
+    self.background = []
+    self.system = FakeSystem()
+    self.statuses = []
+    self.logged = []
+    self.session = s.SetupSession(self.system, lambda seconds, f: self.later.append(f), self.background.append,
+                                  log=self.logged.append, on_status=self.statuses.append, opener=fake_opener)
+
+  def run_background(self):
+    for f in self.background:
+      f()
+    self.background.clear()
+
+  def test_a_sealed_message_starts_an_attempt_at_once(self):
+    self.session.write_sealed(fake_sealed(dict(GOOD)))
+    self.assertEqual(self.later, [])          # no grace period: everything came at once
+    self.assertEqual(self.session.read_status(), s.CONNECTING)
+    self.run_background()
+    self.assertEqual(self.statuses, [s.CONNECTING, s.CONNECTED])
+    self.assertEqual(self.system.saved['password'], 'correct horse')
+    self.assertEqual(self.system.saved['device_id'], 'new-device')
+
+  def test_a_long_message_arrives_in_parts(self):
+    message = fake_sealed(dict(GOOD))
+    self.session.write_sealed(message[:2])
+    self.session.write_sealed(message[2:20], offset=2)
+    self.assertEqual(self.background, [])
+    self.session.write_sealed(message[20:], offset=20)
+    self.run_background()
+    self.assertEqual(self.session.read_status(), s.CONNECTED)
+
+  def test_a_message_that_does_not_open_is_invalid(self):
+    self.session.write_sealed(b'\x02\x00\x05xx')
+    self.assertEqual(self.session.read_status(), s.INVALID)
+    self.assertEqual(self.statuses, [s.INVALID])
+    self.assertEqual(self.background, [])
+    self.assertTrue(any('could not be opened' in line for line in self.logged))
+    self.session.write_sealed(fake_sealed(dict(GOOD)))   # not stuck busy
+    self.run_background()
+    self.assertEqual(self.session.read_status(), s.CONNECTED)
+
+  def test_a_wifi_network_and_a_token_are_needed(self):
+    for missing in (s.SSID, s.TOKEN):
+      held = dict(GOOD)
+      del held[missing]
+      self.session.write_sealed(fake_sealed(held))
+      self.assertEqual(self.session.read_status(), s.INVALID, missing)
+    self.assertEqual(self.system.calls, [])
+
+  def test_unknown_names_are_left_out(self):
+    self.session.write_sealed(fake_sealed(dict(GOOD, extra='x')))
+    self.run_background()
+    self.assertEqual(self.session.read_status(), s.CONNECTED)
+
+  def test_busy_while_an_attempt_runs(self):
+    self.session.write_sealed(fake_sealed(dict(GOOD)))
+    with self.assertRaises(s.Busy):
+      self.session.write_sealed(fake_sealed(dict(GOOD)))
+    self.run_background()
+    self.session.write_sealed(fake_sealed(dict(GOOD)))   # free again
+
+  def test_a_disconnect_forgets_part_of_a_message(self):
+    message = fake_sealed(dict(GOOD))
+    self.session.write_sealed(message[:20])
+    self.session.disconnected()
+    self.session.write_sealed(message[20:], offset=20)   # its start is gone
+    self.assertEqual(self.background, [])
+    self.assertEqual(self.statuses, [])                  # dropped, not opened
+    self.session.write_sealed(message)                   # sent again whole
+    self.run_background()
+    self.assertEqual(self.session.read_status(), s.CONNECTED)
+
+  def test_too_long(self):
+    with self.assertRaises(ValueError):
+      self.session.write_sealed(b'x' * (s.MAX_SEALED_BYTES + 1))
+
+  def test_without_an_opener_there_is_no_sealed_path(self):
+    session = s.SetupSession(self.system, lambda seconds, f: None, lambda f: None)
+    with self.assertRaises(KeyError):
+      session.write_sealed(fake_sealed(dict(GOOD)))
 
 
 if __name__ == '__main__':

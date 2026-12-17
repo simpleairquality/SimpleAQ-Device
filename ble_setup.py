@@ -8,18 +8,23 @@ server: the service and its characteristics are D-Bus objects registered with
 bluetoothd, and the device advertises the service under the name of its setup
 wifi.
 
-The characteristics that take values accept them only over an encrypted link,
-so the wifi password and token can't be overheard.  A phone or computer pairs
-when it first writes; the Pi has no screen or buttons, so this registers a
-pairing agent that lets that happen without anyone at the Pi.
+The settings arrive in one sealed message, encrypted by the sender with a key
+agreed with this device (ble_seal.py), so the wifi password and token can't be
+overheard.  There is no Bluetooth pairing: pairing leaves keys on both sides,
+and once one side loses its key (a phone told to forget the device, a device
+that was reflashed) phones ask to pair again or fail outright.  So this device
+forgets any pairing it has and doesn't let new ones be stored.  bluetoothd is
+set up for this in the image (custom_pigen/.../03-run.sh): a private address,
+so that phones holding a pairing from older firmware don't recognise the
+device and try its old key, and no Enhanced ATT, whose channels would make
+bluetoothd ask phones to pair.
 
-What happens to the values written is decided in ble_setup_session.py and done
-in pi_setup_system.py.
+What happens to the settings is decided in ble_setup_session.py and done in
+pi_setup_system.py.
 
 Run as root by simpleaq_ble.service.
 """
 
-import json
 import logging
 import sys
 import threading
@@ -30,14 +35,13 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
+import ble_seal
 import ble_setup_session as session
 import pi_setup_system
 
 BLUEZ = 'org.bluez'
 ADAPTER = 'org.bluez.Adapter1'
 DEVICE = 'org.bluez.Device1'
-AGENT = 'org.bluez.Agent1'
-AGENT_MANAGER = 'org.bluez.AgentManager1'
 GATT_MANAGER = 'org.bluez.GattManager1'
 ADVERTISING_MANAGER = 'org.bluez.LEAdvertisingManager1'
 GATT_SERVICE = 'org.bluez.GattService1'
@@ -48,14 +52,12 @@ PROPERTIES = 'org.freedesktop.DBus.Properties'
 
 UUID_SUFFIX = '-fb4b-4746-b2b0-93f0e61122c6'
 SERVICE_UUID = 'b4250400' + UUID_SUFFIX
-SSID_UUID = 'b4250401' + UUID_SUFFIX
-PASSWORD_UUID = 'b4250402' + UUID_SUFFIX
-TOKEN_UUID = 'b4250403' + UUID_SUFFIX
 DEVICE_ID_UUID = 'b4250404' + UUID_SUFFIX
 STATUS_UUID = 'b4250405' + UUID_SUFFIX
 PROVISIONED_UUID = 'b4250406' + UUID_SUFFIX
 INFO_UUID = 'b4250407' + UUID_SUFFIX
-SERVER_UUID = 'b4250408' + UUID_SUFFIX
+KEY_UUID = 'b4250409' + UUID_SUFFIX
+SEALED_UUID = 'b425040a' + UUID_SUFFIX
 
 APP_PATH = '/org/simpleaq/setup'
 
@@ -76,10 +78,6 @@ class InvalidValueLength(dbus.exceptions.DBusException):
 
 class InvalidArgs(dbus.exceptions.DBusException):
   _dbus_error_name = 'org.freedesktop.DBus.Error.InvalidArgs'
-
-
-class Rejected(dbus.exceptions.DBusException):
-  _dbus_error_name = 'org.bluez.Error.Rejected'
 
 
 def _offset(options):
@@ -136,11 +134,8 @@ class Characteristic(dbus.service.Object):
   them.  Either may be None.  With `notify`, a subscriber is sent the value
   each time `changed()` is called.
 
-  Writes need an encrypted link: one that arrives on a link that isn't is
-  refused with "insufficient encryption", which makes the phone or computer
-  pair and send it again.  That only works for a write with a response, which
-  is what browsers send.  A write without one (the SimpleAQ app's ESP32 setup
-  sends those) is dropped until the link is encrypted."""
+  Nothing needs an encrypted link, so nothing makes a phone or computer pair:
+  the one value that needs protecting arrives sealed."""
 
   def __init__(self, bus, service, uuid, read=None, write=None, notify=False):
     self.path = '{}/char{}'.format(service.path, len(service.characteristics))
@@ -150,7 +145,7 @@ class Characteristic(dbus.service.Object):
     self.write = write
     self.notifying = False
     self.flags = ((['read'] if read else []) +
-                  (['encrypt-write', 'write-without-response'] if write else []) +
+                  (['write', 'write-without-response'] if write else []) +
                   (['notify'] if notify else []))
     super().__init__(bus, self.path)
     service.characteristics.append(self)
@@ -249,55 +244,6 @@ class Advertisement(dbus.service.Object):
     log.info('bluetoothd released the advertisement')
 
 
-class PairingAgent(dbus.service.Object):
-  """Accepts pairing without anyone at the Pi ("just works").
-
-  Registered as having no input or output, so the kernel pairs without asking
-  it in most cases; the methods below answer when bluetoothd asks anyway.
-  Nothing is ever typed or shown, so a pairing that needs a code is refused."""
-
-  PATH = APP_PATH + '/agent'
-
-  def __init__(self, bus):
-    super().__init__(bus, self.PATH)
-
-  @dbus.service.method(AGENT, in_signature='', out_signature='')
-  def Release(self):
-    pass
-
-  @dbus.service.method(AGENT, in_signature='os', out_signature='')
-  def AuthorizeService(self, device, uuid):
-    pass
-
-  @dbus.service.method(AGENT, in_signature='o', out_signature='')
-  def RequestAuthorization(self, device):
-    pass
-
-  @dbus.service.method(AGENT, in_signature='ou', out_signature='')
-  def RequestConfirmation(self, device, passkey):
-    pass
-
-  @dbus.service.method(AGENT, in_signature='o', out_signature='s')
-  def RequestPinCode(self, device):
-    raise Rejected('no way to enter a code')
-
-  @dbus.service.method(AGENT, in_signature='o', out_signature='u')
-  def RequestPasskey(self, device):
-    raise Rejected('no way to enter a code')
-
-  @dbus.service.method(AGENT, in_signature='ouq', out_signature='')
-  def DisplayPasskey(self, device, passkey, entered):
-    pass
-
-  @dbus.service.method(AGENT, in_signature='os', out_signature='')
-  def DisplayPinCode(self, device, pincode):
-    pass
-
-  @dbus.service.method(AGENT, in_signature='', out_signature='')
-  def Cancel(self):
-    pass
-
-
 def find_adapter(bus):
   manager = dbus.Interface(bus.get_object(BLUEZ, '/'), OBJECT_MANAGER)
   for path, interfaces in manager.GetManagedObjects().items():
@@ -306,30 +252,35 @@ def find_adapter(bus):
   return None
 
 
-def build(bus, setup):
-  """The application object tree for a SetupSession."""
+def build(bus, setup, keys):
+  """The application object tree for a SetupSession, with `keys` the
+  ble_seal.KeyPair whose public key is offered."""
   system = setup.system
   app = Application(bus)
   service = Service(bus, SERVICE_UUID)
   app.services.append(service)
 
-  def writer(name):
-    return lambda data, offset: setup.write(name, data, offset)
-
-  Characteristic(bus, service, SSID_UUID, write=writer(session.SSID))
-  Characteristic(bus, service, PASSWORD_UUID, write=writer(session.PASSWORD))
-  Characteristic(bus, service, TOKEN_UUID, write=writer(session.TOKEN))
-  Characteristic(bus, service, DEVICE_ID_UUID,
-                 read=lambda: system.current().device_id.encode('utf-8'),
-                 write=writer(session.DEVICE_ID))
+  Characteristic(bus, service, DEVICE_ID_UUID, read=lambda: system.current().device_id.encode('utf-8'))
   status = Characteristic(bus, service, STATUS_UUID, read=lambda: setup.read_status().encode('utf-8'),
                           notify=True)
   setup.on_status = lambda value: GLib.idle_add(status.changed)
   Characteristic(bus, service, PROVISIONED_UUID,
                  read=lambda: b'1' if system.current().provisioned else b'0')
   Characteristic(bus, service, INFO_UUID, read=lambda: pi_setup_system.info_json(system).encode('utf-8'))
-  Characteristic(bus, service, SERVER_UUID, write=writer(session.SERVER))
+  Characteristic(bus, service, KEY_UUID, read=keys.public_key)
+  Characteristic(bus, service, SEALED_UUID, write=setup.write_sealed)
   return app
+
+
+def forget_pairings(bus, adapter_path):
+  """Removes every device this adapter has a pairing with."""
+  manager = dbus.Interface(bus.get_object(BLUEZ, '/'), OBJECT_MANAGER)
+  adapter = dbus.Interface(bus.get_object(BLUEZ, adapter_path), ADAPTER)
+  for path, interfaces in manager.GetManagedObjects().items():
+    device = interfaces.get(DEVICE)
+    if device and str(device.get('Adapter')) == adapter_path and (device.get('Paired') or device.get('Bonded')):
+      log.info('Forgetting a pairing from before')
+      adapter.RemoveDevice(path)
 
 
 def main():
@@ -349,39 +300,36 @@ def main():
   adapter = dbus.Interface(bus.get_object(BLUEZ, adapter_path), PROPERTIES)
   adapter.Set(ADAPTER, 'Powered', dbus.Boolean(True))
   adapter.Set(ADAPTER, 'Alias', dbus.String(name))
-  # The setup characteristics need an encrypted link, which needs pairing.
-  adapter.Set(ADAPTER, 'PairableTimeout', dbus.UInt32(0))
-  adapter.Set(ADAPTER, 'Pairable', dbus.Boolean(True))
-  adapter_address = str(adapter.Get(ADAPTER, 'Address'))
+  # No pairings: not pairable (the kernel then refuses a pairing that would be
+  # stored, which is every phone's), and none kept from older firmware, whose
+  # setup needed them.  A device with a stored key would otherwise ask every
+  # phone that connects to encrypt, and hold back its replies until it does.
+  adapter.Set(ADAPTER, 'Pairable', dbus.Boolean(False))
+  forget_pairings(bus, adapter_path)
 
-  agent = PairingAgent(bus)
-  agent_manager = dbus.Interface(bus.get_object(BLUEZ, '/org/bluez'), AGENT_MANAGER)
-  agent_manager.RegisterAgent(agent.PATH, 'NoInputNoOutput')
-  agent_manager.RequestDefaultAgent(agent.PATH)
-
+  keys = ble_seal.KeyPair()
   setup = session.SetupSession(
       system,
       call_later=lambda seconds, function: GLib.timeout_add(int(seconds * 1000), function),
       run_in_background=lambda function: threading.Thread(target=function, daemon=True).start(),
-      log=log.info)
+      log=log.info,
+      opener=keys.open)
 
-  # A phone or computer that goes away takes its unfinished request with it.
+  # A phone or computer that goes away takes its unfinished message with it,
+  # and the next one gets a new key.  A pairing made anyway (none should be,
+  # as the adapter isn't pairable) is forgotten once the phone has gone.
   def properties_changed(interface, changed, invalidated, path=None):
+    if interface == DEVICE and changed.get('Paired'):
+      log.info('A pairing was made anyway; it is forgotten when the phone disconnects')
     if interface == DEVICE and 'Connected' in changed and not changed['Connected']:
       setup.disconnected()
-    if interface == DEVICE and changed.get('Paired'):
-      # bluetoothd stores the key as pairing completes; look a moment later.
-      GLib.timeout_add(2000, log_pairing, str(path))
-
-  def log_pairing(device_path):
-    address = device_path.rsplit('/dev_', 1)[-1].replace('_', ':')
-    log.info('Paired: %s', pi_setup_system.bluetooth_pairing_kind(adapter_address, address))
-    return False   # for GLib.timeout_add: do not call again
+      keys.renew()
+      forget_pairings(bus, adapter_path)
 
   bus.add_signal_receiver(properties_changed, dbus_interface=PROPERTIES, signal_name='PropertiesChanged',
                           arg0=DEVICE, path_keyword='path')
 
-  app = build(bus, setup)
+  app = build(bus, setup, keys)
   gatt_manager = dbus.Interface(bus.get_object(BLUEZ, adapter_path), GATT_MANAGER)
   advertising_manager = dbus.Interface(bus.get_object(BLUEZ, adapter_path), ADVERTISING_MANAGER)
 

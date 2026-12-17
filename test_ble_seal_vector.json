@@ -1,0 +1,27 @@
+{
+  "about": "A sealed Bluetooth setup message. The same file is SimpleAQ-Device test_ble_seal_vector.json (ble_seal.py) and SimpleAQ-Frontend lib/deviceBle.seal-vector.json (lib/deviceBle.js); both must produce and open exactly this message. Test keys only.",
+  "device_jwk": {
+    "kty": "EC",
+    "crv": "P-256",
+    "d": "Fa_SW4mJbCu9b3sdhDHGqhtOwpM1M_r-7fEy1gArIsY",
+    "x": "ySf5CZEWncxidzDPbi8m3HFXHnjN9XWRYoB-6o1X1UE",
+    "y": "1c5_P6bj2QsLORfoQFpabQpzCb9x9AAweOIvrtcbrs0"
+  },
+  "page_jwk": {
+    "kty": "EC",
+    "crv": "P-256",
+    "d": "qCADZKLKfMb9ZADrvBwZO-avHsKYzT4_o2tka_wXjbI",
+    "x": "TtgL6evHqeLc7B99YbOhiXGxhNfvG-MH4xYkZXLF0mc",
+    "y": "6QEykr7D5ZekMfsH1AZhuYsWed0-Sli7l4jacRCBLIA"
+  },
+  "device_public": "04c927f90991169dcc627730cf6e2f26dc71571e78cdf5759162807eea8d57d541d5ce7f3fa6e3d90b0b3917e8405a5a6d0a7309bf71f4003078e22faed71baecd",
+  "nonce": "000102030405060708090a0b",
+  "values": {
+    "ssid": "Home Net",
+    "password": "p@ss word",
+    "token": "0123456789abcdef0123456789abcdef0123",
+    "device_id": "test-device",
+    "server": "https://www.simpleaq.org/api/dataupload"
+  },
+  "message": "010106044ed80be9ebc7a9e2dcec1f7d61b3a18971b184d7ef1be307e316246572c5d267e9013292bec3e597a431fb07d40661b98b1679dd3e4a58bb9788da7110812c80000102030405060708090a0be85d4ea508d5b7003082568e8ba80b79b49a8da93401c82bed215ed78379bb1038a5979c3259ec16b8260667a0bc7d87ee0adca5df647c5be30d2c9643d78e4f74282e1c2524da507cf0fd5cd93a93d0b6d52579efd01a43b1d2569ed3084480299d998c7b27873d8fd9b4987bb083c36b741b90c5f2fe0265859cf66c760d715f02d791f45345b9d509966d52ccb9232baf7f820054e9fe1c09ab22c5a95bada0091aa1e1328a8241e7a1371136ab6512a07fbd46e2"
+}

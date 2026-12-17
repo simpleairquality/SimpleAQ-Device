@@ -35,6 +35,10 @@ elif args[:2] == ['connection', 'add']:
   open(log + '.test-exists', 'w').close()
 elif args[:2] == ['connection', 'delete']:
   os.remove(log + '.test-exists')
+elif args[:3] == ['-t', '-e', 'no'] and 'list' in args:
+  if os.path.exists(log + '.scan-fails'):
+    sys.exit(8)
+  print(open(log + '.scan').read() if os.path.exists(log + '.scan') else '', end='')
 elif 'up' in args and 'SimpleAQ-Setup-Test' in args and os.path.exists(log + '.fail-up'):
   print('Error: Connection activation failed: Secrets were required, but not provided', file=sys.stderr)
   sys.exit(4)
@@ -172,6 +176,28 @@ class PiSystemTest(unittest.TestCase):
     self.assertFalse(self.system.try_wifi('Home Network', 'wrong password'))
     self.assertFalse(self.wifi_brought_up())
 
+  def scan(self, text):
+    with open(self.log + '.scan', 'w') as f:
+      f.write(text)
+
+  def test_sees_wifi_on_2_4_ghz_only(self):
+    self.scan('Home Network:2437 MHz\nUpstairs:5180 MHz\nUpstairs-2G:2412 MHz\nGuest: net:2462 MHz\n:2412 MHz\n')
+    self.assertTrue(self.system.sees_wifi('Home Network'))
+    self.assertTrue(self.system.sees_wifi('Guest: net'))     # colons in a name
+    self.assertFalse(self.system.sees_wifi('Upstairs'))      # 5 GHz only: the device can't use it
+    self.assertFalse(self.system.sees_wifi('Home Netwrok'))
+    self.assertFalse(self.system.sees_wifi('home network'))  # names are case-sensitive
+    listed = [c for c in self.commands() if 'list' in c][0]
+    self.assertEqual(listed[-4:], ['ifname', 'wlan0', '--rescan', 'no'])   # the last scans, not a new one
+
+  def test_sees_wifi_when_the_scans_cant_be_read(self):
+    open(self.log + '.scan-fails', 'w').close()
+    self.assertTrue(self.system.sees_wifi('Anything'))
+
+  def test_sees_nothing_when_no_network_is_listed(self):
+    self.scan('')
+    self.assertFalse(self.system.sees_wifi('Home Network'))
+
   def test_save(self):
     os.chmod(self.env_file, 0o644)
     self.system.try_wifi('Home Network', 'correct horse')
@@ -212,45 +238,6 @@ class PiSystemTest(unittest.TestCase):
   def test_ownership_check_without_a_server(self):
     self.set_env("endpoint_type='SIMPLEAQ'\ninflux_bucket='d'\ninflux_token='t'\ninflux_server='http://127.0.0.1:9/x'\n")
     self.assertEqual(self.system.check_with_simpleaq('d', 'new-token'), -1)
-
-
-class PairingKindTest(unittest.TestCase):
-
-  ADAPTER = 'B8:27:EB:00:00:01'
-  DEVICE = 'AA:BB:CC:00:00:02'
-
-  def setUp(self):
-    self.root = tempfile.mkdtemp()
-    self.addCleanup(shutil.rmtree, self.root)
-
-  def stored(self, text):
-    folder = os.path.join(self.root, self.ADAPTER, self.DEVICE)
-    os.makedirs(folder)
-    with open(os.path.join(folder, 'info'), 'w') as f:
-      f.write(text)
-
-  def kind(self):
-    return p.bluetooth_pairing_kind(self.ADAPTER.lower(), self.DEVICE.lower(), root=self.root)
-
-  def test_secure_connections(self):
-    self.stored('[General]\nName=Phone\n\n[LongTermKey]\nKey=00\nAuthenticated=2\nEncSize=16\n')
-    self.assertEqual(self.kind(), 'LE Secure Connections')
-
-  def test_legacy_pairing(self):
-    self.stored('[LongTermKey]\nKey=00\nAuthenticated=0\n\n[PeripheralLongTermKey]\nKey=01\nAuthenticated=0\n')
-    self.assertTrue(self.kind().startswith('legacy pairing'))
-
-  def test_legacy_key_under_the_old_name(self):
-    self.stored('[SlaveLongTermKey]\nKey=01\nAuthenticated=0\n')
-    self.assertTrue(self.kind().startswith('legacy pairing'))
-
-  def test_no_key(self):
-    self.stored('[General]\nName=Phone\n')
-    self.assertEqual(self.kind(), 'not recorded (no long-term key)')
-
-  def test_not_bonded(self):
-    self.assertEqual(self.kind(), 'not recorded (no stored key)')
-
 
 
 class ServerAddressTest(unittest.TestCase):

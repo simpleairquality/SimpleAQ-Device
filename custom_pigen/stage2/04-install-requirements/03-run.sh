@@ -84,18 +84,33 @@ EOF
 
 # Bluetooth is used only for setup, which is Bluetooth Low Energy.  Without
 # classic Bluetooth a phone cannot pick the wrong transport when it connects.
+#
+# Privacy: the device advertises under a private address instead of its fixed
+# one, new at every start (the kernel renews it after 15 minutes, and the new
+# one is used once the current connection ends).  A phone that paired with
+# this device under older firmware keeps keys for the fixed address, and when
+# it connects there it asks to encrypt with them; the device has no keys, so
+# Android then tries to pair again by itself and drops the connection when
+# that is refused.  No phone can match the private address to the old pairing
+# (this device never gave out the key that would allow it).
+#
+# Channels = 1 turns off Enhanced ATT, whose extra channels need an encrypted
+# link: bluetoothd opens them towards the phone and, refused, asks the phone
+# to pair, which Android shows as a pairing request.
 on_chroot << EOF
         sed -i 's/^#*ControllerMode *=.*/ControllerMode = le/' /etc/bluetooth/main.conf
+        sed -i 's/^#*Privacy *=.*/Privacy = device/' /etc/bluetooth/main.conf
+        sed -i 's/^#*Channels *=.*/Channels = 1/' /etc/bluetooth/main.conf
         grep -q '^ControllerMode = le' /etc/bluetooth/main.conf
+        grep -q '^Privacy = device' /etc/bluetooth/main.conf
+        grep -q '^Channels = 1' /etc/bluetooth/main.conf
 EOF
 
-# Let a phone that paired before, then forgot the Pi, pair again.  BlueZ's
-# default ("never") refuses a "just works" pairing from a device it already has
-# keys for, so that phone could never send settings again.  Accepting it gives
-# nothing away: any phone can pair with the Pi as a new device.
+# The Bluetooth setup opens the sealed settings with Debian's
+# python3-cryptography (00-packages), as pip can't build that package on a
+# Raspberry Pi.  Fail the build here rather than at setup time.
 on_chroot << EOF
-        sed -i 's/^#*JustWorksRepairing *=.*/JustWorksRepairing = always/' /etc/bluetooth/main.conf
-        grep -q '^JustWorksRepairing = always' /etc/bluetooth/main.conf
+        python3 -c 'from cryptography.hazmat.primitives.ciphers.aead import AESGCM'
 EOF
 
 cp files/gpsd "${ROOTFS_DIR}/etc/default/gpsd"
