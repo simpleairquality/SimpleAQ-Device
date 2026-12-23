@@ -2,6 +2,11 @@
 
 The stubs are only in sys.modules while simpleaq is imported, so other tests
 in the same run still get the real modules.
+
+Every module imported here is kept until the run ends. absl lets a module of
+the same name define its flags again only if it is a different object, by
+id(). A dropped module's memory can go to the next import, and absl then takes
+the new module for the old one defining --env twice (DuplicateFlagError).
 """
 import contextlib
 import importlib
@@ -25,6 +30,9 @@ _SUBMODULES = [
     'home_assistant',
 ]
 
+# See the note at the top: no imported module may be freed.
+_imported = []
+
 
 def import_simpleaq():
   stubs = {}
@@ -41,4 +49,6 @@ def import_simpleaq():
     sys.path.insert(0, ROOT)
   with mock.patch.dict(sys.modules, stubs):
     sys.modules.pop('simpleaq', None)
-    return importlib.import_module('simpleaq')
+    module = importlib.import_module('simpleaq')
+  _imported.append(module)
+  return module
