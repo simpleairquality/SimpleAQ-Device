@@ -38,6 +38,7 @@ from home_assistant import HomeAssistantMqtt
 
 from timesources.systemtimesource import SystemTimeSource
 from timesources.synctimesource import SyncTimeSource
+import reading_times
 
 from sensirion_i2c_driver import LinuxI2cTransceiver
 
@@ -234,6 +235,7 @@ def main(args):
        HomeAssistantMqtt.from_env() as home_assistant:
 
     interval = int(os.getenv('simpleaq_interval'))
+    true_time = reading_times.TrueTime(os.getenv('influx_server'))
 
     with remote_storage_class(endpoint=os.getenv('influx_server'), organization=os.getenv('influx_org'), bucket=os.getenv('influx_bucket'), token=os.getenv('influx_token')) as remote:
       with LinuxI2cTransceiver(os.getenv('i2c_bus')) as i2c_transceiver:
@@ -288,7 +290,15 @@ def main(args):
             # All data is written exclusively from local storage.
             logging.info("Getting rows from local storage")
             publish_rows = local_storage.getbatch(int(os.getenv("max_backlog_writes")))
-            data_json = [row[1] for row in publish_rows]
+            # Readings taken before the clock was set get their true time here,
+            # or wait for it (see reading_times.py).
+            data_json, sent_ids, dropped_ids = reading_times.prepare(publish_rows, true_time)
+            for row_id in dropped_ids:
+              local_storage.deleterecord(row_id)
+            if dropped_ids:
+              logging.warning("Dropped {} readings taken before the clock was set, in an earlier run of the device: their time can't be known.".format(len(dropped_ids)))
+            if len(data_json) < len(publish_rows) - len(dropped_ids):
+              logging.info("{} readings taken before the clock was set wait until the time is known.".format(len(publish_rows) - len(dropped_ids) - len(data_json)))
 
             logging.info("Attempting to write {} data points to remote.".format(len(data_json)))
             # We'll try to write them in one single batch.
@@ -298,8 +308,8 @@ def main(args):
   
                 # We succeeded in writing the data.  Let's delete it from our local cache.
                 logging.info("Deleting written rows.")
-                for row in publish_rows:
-                  local_storage.deleterecord(row[0])
+                for row_id in sent_ids:
+                  local_storage.deleterecord(row_id)
 
                 # Re-arm the failure snapshot so the next outage gets diagnostics too.
                 last_write_succeeded = True
