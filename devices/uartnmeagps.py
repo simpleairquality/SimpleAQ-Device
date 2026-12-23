@@ -20,6 +20,8 @@ from . import gps_speed
 # (none fitted, the GPS has failed, or gpsd isn't running), the GPS is left
 # out, and chrony sets the clock from the internet's time servers (NTP) alone:
 # see chrony.conf.  The wait ends when the Pi has been up GPSD_BOOT_WAIT_SEC.
+# A unit with the Adafruit PA1010D on I2C (devices/gps.py) asks gpsd once,
+# without waiting or looking for a speed: its GPS is the PA1010D.
 GPSD_BOOT_WAIT_SEC = 120
 # How long gpsd may have the port open without recognising the GPS before
 # the GPS's speed is looked for.  At the right speed, gpsd needs a second.
@@ -79,20 +81,21 @@ def _find_gps_speed():
   return True
 
 
-def wait_for_gpsd(since_boot=None, sleep=None):
+def wait_for_gpsd(since_boot=None, sleep=None, patient=True):
   """Connects to gpsd and returns its first report on the GPS.
 
   Until the Pi has been up GPSD_BOOT_WAIT_SEC, waits for gpsd to start and to
   see the GPS, and finds the GPS's speed for gpsd if it needs that.  If gpsd
-  hasn't seen the GPS by then, or no speed has NMEA, raises.
+  hasn't seen the GPS by then, or no speed has NMEA, raises.  If not
+  `patient`, asks once.
   """
   since_boot = since_boot or seconds_since_boot
   sleep = sleep or time.sleep
-  deadline = GPSD_BOOT_WAIT_SEC
+  deadline = GPSD_BOOT_WAIT_SEC if patient else 0
   connected = False
   waited = False
   unseen_since = None
-  looked = False
+  looked = not patient
   while True:
     try:
       if not connected:
@@ -133,7 +136,7 @@ def wait_for_gpsd(since_boot=None, sleep=None):
 
 
 class UartNmeaGps(Sensor):
-  def __init__(self, remotestorage, localstorage, timesource, interval=None, send_last_known_gps=False, env_file=None, true_time=None, **kwargs):
+  def __init__(self, remotestorage, localstorage, timesource, interval=None, send_last_known_gps=False, env_file=None, true_time=None, detected=(), **kwargs):
     super().__init__(remotestorage, localstorage, timesource)
     # Stream represents our connection to the UART.
     self.timesource = timesource
@@ -154,12 +157,17 @@ class UartNmeaGps(Sensor):
     self.last_known_latitude = os.getenv('last_latitude')
     self.last_known_longitude = os.getenv('last_longitude')
 
+    # Devices found so far, while the program looks for them.
+    has_i2c_gps = 'gps' in detected
     try:
-      wait_for_gpsd()
+      wait_for_gpsd(patient=not has_i2c_gps)
       self.connected = True
     except Exception as err:
       logging.error("UARTNMEAGPS could not connect to GPSD: {}".format(str(err)))
-      logging.warning("No GPS through gpsd, so chrony has only the internet's time servers (NTP) to set the clock by.")
+      if has_i2c_gps:
+        logging.info("No UART GPS: this unit's GPS is the Adafruit PA1010D on I2C.")
+      else:
+        logging.warning("No GPS through gpsd, so chrony has only the internet's time servers (NTP) to set the clock by.")
       raise Exception("UARTNMEAGPS could not connect to GPSD: {}".format(str(err)))
 
   def publish(self):

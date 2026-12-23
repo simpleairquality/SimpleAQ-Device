@@ -180,17 +180,37 @@ class TestWaitForGpsd(GpsdTest):
 
 class TestUartNmeaGps(GpsdTest):
 
-    def make(self, fake, since_boot=600):
+    def make(self, fake, since_boot=600, **kwargs):
         module = self.load(fake)
         patcher = mock.patch.object(module, 'seconds_since_boot', return_value=since_boot)
         patcher.start()
         self.addCleanup(patcher.stop)
-        return module.UartNmeaGps(remotestorage=None, localstorage=mock.Mock(), timesource=mock.Mock())
+        return module.UartNmeaGps(remotestorage=None, localstorage=mock.Mock(), timesource=mock.Mock(), **kwargs)
 
     def test_without_a_gps_it_is_left_out_and_ntp_sets_the_clock(self):
         with self.assertLogs('absl', level='WARNING') as logs, self.assertRaises(Exception):
             self.make(FakeGpsd(connects=[ConnectionRefusedError()]))
         self.assertTrue(any('NTP' in line for line in logs.output))
+
+    def test_with_the_i2c_gps_it_asks_once_and_never_looks_for_a_speed(self):
+        fake = FakeGpsd(polls=[NOT_ACTIVE] * 10)
+        module = self.load(fake)
+        self.ports.return_value = ['/dev/ttyS0']
+        patcher = mock.patch.object(module, 'seconds_since_boot', return_value=40)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with mock.patch.object(module.time, 'sleep') as sleep, \
+             self.assertLogs('absl', level='INFO') as logs, self.assertRaises(Exception):
+            module.UartNmeaGps(remotestorage=None, localstorage=mock.Mock(), timesource=mock.Mock(),
+                               detected=frozenset({'system', 'gps'}))
+        sleep.assert_not_called()
+        self.ports.assert_not_called()
+        self.assertTrue(any('PA1010D' in line for line in logs.output))
+        self.assertFalse(any('NTP' in line for line in logs.output))
+
+    def test_with_the_i2c_gps_a_uart_gps_gpsd_sees_is_still_found(self):
+        gps = self.make(FakeGpsd(polls=[no_fix(), no_fix()]), since_boot=40, detected=frozenset({'gps'}))
+        self.assertFalse(gps.publish())
 
     def test_after_gpsd_goes_away_it_connects_afresh(self):
         fake = FakeGpsd(polls=[no_fix(), BrokenPipeError(), no_fix()])
