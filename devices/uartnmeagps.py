@@ -9,6 +9,127 @@ import sys
 from pathlib import Path
 from absl import logging
 from . import Sensor
+from . import gps_speed
+
+# gpsd starts with the Pi, but can take a while to see the GPS: it starts at
+# 9600 baud, and a GPS that talks at another speed went unseen for a quarter of
+# an hour or more after power-on.  The check for a GPS came long before that,
+# and a unit with a GPS ran without it until the program next restarted.  So
+# the check now waits for gpsd, and finds the GPS's speed for it if gpsd hasn't
+# recognised the GPS within GPSD_RECOGNISE_SEC (gps_speed.py).  With no GPS
+# (none fitted, the GPS has failed, or gpsd isn't running), the GPS is left
+# out, and chrony sets the clock from the internet's time servers (NTP) alone:
+# see chrony.conf.  The wait ends when the Pi has been up GPSD_BOOT_WAIT_SEC.
+GPSD_BOOT_WAIT_SEC = 120
+# How long gpsd may have the port open without recognising the GPS before
+# the GPS's speed is looked for.  At the right speed, gpsd needs a second.
+GPSD_RECOGNISE_SEC = 6
+# How often to ask gpsd again while waiting.
+GPSD_RETRY_SEC = 2
+# The longest a call to gpsd may take, so a stuck gpsd can't hold up readings.
+GPSD_TIMEOUT_SEC = 10
+
+
+class NoGpsError(Exception):
+  pass
+
+
+def seconds_since_boot():
+  return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def _disconnect():
+  """Closes gpsd-py3's connection to gpsd, if it has one."""
+  for name in ('gpsd_stream', 'gpsd_socket'):
+    connection = getattr(gpsd, name, None)
+    if connection is not None:
+      try:
+        connection.close()
+      except Exception:
+        pass
+      setattr(gpsd, name, None)
+
+
+def _connect():
+  _disconnect()
+  gpsd.connect()
+  # gpsd-py3 would wait for gpsd's answer for ever.
+  connection = getattr(gpsd, 'gpsd_socket', None)
+  if connection is not None:
+    connection.settimeout(GPSD_TIMEOUT_SEC)
+
+
+def _find_gps_speed():
+  """Gives gpsd the GPS's port at the GPS's speed.
+
+  Returns True if it did, False if it couldn't look, and raises NoGpsError if
+  no common speed carries NMEA.
+  """
+  try:
+    ports = gps_speed.unrecognised_ports()
+    if not ports:
+      return False
+    speed = gps_speed.give_gpsd_port_at_gps_speed(ports[0])
+  except Exception as err:
+    logging.warning('Could not look for the GPS\'s speed: {}'.format(err))
+    return False
+  if speed is None:
+    raise NoGpsError('No GPS talks on {} at any common speed.'.format(ports[0]))
+  logging.info('The GPS on {} talks at {} baud: gave gpsd the port at that speed.'.format(ports[0], speed))
+  return True
+
+
+def wait_for_gpsd(since_boot=None, sleep=None):
+  """Connects to gpsd and returns its first report on the GPS.
+
+  Until the Pi has been up GPSD_BOOT_WAIT_SEC, waits for gpsd to start and to
+  see the GPS, and finds the GPS's speed for gpsd if it needs that.  If gpsd
+  hasn't seen the GPS by then, or no speed has NMEA, raises.
+  """
+  since_boot = since_boot or seconds_since_boot
+  sleep = sleep or time.sleep
+  deadline = GPSD_BOOT_WAIT_SEC
+  connected = False
+  waited = False
+  unseen_since = None
+  looked = False
+  while True:
+    try:
+      if not connected:
+        _connect()
+        connected = True
+      packet = gpsd.get_current()
+      if waited:
+        logging.info('gpsd saw the GPS {:.0f} s after the Pi started.'.format(since_boot()))
+      return packet
+    except Exception as err:
+      # "GPS not active" means gpsd is running but hasn't recognised a GPS.
+      # After any other error, ask again on a new connection.
+      if not isinstance(err, UserWarning):
+        connected = False
+      elif not looked:
+        if unseen_since is None:
+          unseen_since = since_boot()
+        # Well after power-on gpsd has had its time: look at once.
+        late = since_boot() + GPSD_RETRY_SEC > deadline
+        if late or since_boot() - unseen_since >= GPSD_RECOGNISE_SEC:
+          looked = True
+          try:
+            if _find_gps_speed():
+              connected = False
+              deadline = max(deadline, since_boot() + GPSD_RECOGNISE_SEC)
+              continue
+          except NoGpsError:
+            _disconnect()
+            raise
+      if since_boot() + GPSD_RETRY_SEC > deadline:
+        _disconnect()
+        raise
+      if not waited:
+        logging.info('Waiting for gpsd to see the GPS ({}), for up to {:.0f} s.'.format(
+            err, deadline - since_boot()))
+        waited = True
+      sleep(GPSD_RETRY_SEC)
 
 
 class UartNmeaGps(Sensor):
@@ -34,10 +155,11 @@ class UartNmeaGps(Sensor):
     self.last_known_longitude = os.getenv('last_longitude')
 
     try:
-      gpsd.connect()
-      packet = gpsd.get_current()
+      wait_for_gpsd()
+      self.connected = True
     except Exception as err:
       logging.error("UARTNMEAGPS could not connect to GPSD: {}".format(str(err)))
+      logging.warning("No GPS through gpsd, so chrony has only the internet's time servers (NTP) to set the clock by.")
       raise Exception("UARTNMEAGPS could not connect to GPSD: {}".format(str(err)))
 
   def publish(self):
@@ -54,7 +176,17 @@ class UartNmeaGps(Sensor):
           self._try_write_error('GPS', 'Model', str(err))
           raise err
 
-      packet = gpsd.get_current()
+      try:
+        if not self.connected:
+          _connect()
+          self.connected = True
+        packet = gpsd.get_current()
+      except Exception:
+        # The GPS has failed or gpsd has restarted: connect afresh next time.
+        # Meanwhile chrony keeps the clock from the internet (NTP).
+        self.connected = False
+        _disconnect()
+        raise
 
       # See if we actually have a fix.
       if packet.mode >= 2:
