@@ -56,8 +56,10 @@ device_map = {
     'system': System,
     'bme688': Bme688,
     'bmp3xx': Bmp3xx,
-    'uartnmeagps': UartNmeaGps,
+    # The Adafruit PA1010D on I2C is looked for before a UART GPS: a unit that
+    # has it doesn't wait for gpsd (see devices/uartnmeagps.py).
     'gps': Gps,
+    'uartnmeagps': UartNmeaGps,
     'pm25': Pm25,
     'sen5x': Sen5x,
     'sen6x': Sen6x,
@@ -84,7 +86,8 @@ def detect_devices(env_file):
         for name, device in device_map.items():
           device_object = None
           try:
-            device_object = device(remotestorage=remote_storage, localstorage=local_storage, i2c_transceiver=i2c_transceiver, timesource=test_timesource, env_file=env_file, log_errors=False)
+            device_object = device(remotestorage=remote_storage, localstorage=local_storage, i2c_transceiver=i2c_transceiver, timesource=test_timesource, env_file=env_file, log_errors=False,
+                                   detected=frozenset(detected_devices))
             device_object.publish()
             detected_devices.add(name)
             logging.info("Detected device: {}".format(name))
