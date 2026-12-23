@@ -14,8 +14,11 @@ import adafruit_gps
 
 
 class Gps(Sensor):
-  def __init__(self, remotestorage, localstorage, timesource, interval=None, send_last_known_gps=False, env_file=None, **kwargs):
+  def __init__(self, remotestorage, localstorage, timesource, interval=None, send_last_known_gps=False, env_file=None, true_time=None, **kwargs):
     super().__init__(remotestorage, localstorage, timesource)
+    # reading_times.TrueTime: readings taken before the clock was set are
+    # dated by the GPS's time.
+    self.true_time = true_time
 
     self.name = "GPS"
     self.interval = interval
@@ -95,6 +98,9 @@ class Gps(Sensor):
             gps_timestamp = calendar.timegm(self.gps.timestamp_utc)
           except Exception as err:
             logging.warning("Error converting GPS timestamp: " + str(err))
+
+          if gps_timestamp and self.true_time:
+            self.true_time.gps_fix(datetime.datetime.fromtimestamp(gps_timestamp, datetime.timezone.utc))
 
           if gps_timestamp:
             # It is actually important that the try_write_to_remote happens before the result, otherwise

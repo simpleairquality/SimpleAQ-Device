@@ -12,10 +12,13 @@ from . import Sensor
 
 
 class UartNmeaGps(Sensor):
-  def __init__(self, remotestorage, localstorage, timesource, interval=None, send_last_known_gps=False, env_file=None, **kwargs):
+  def __init__(self, remotestorage, localstorage, timesource, interval=None, send_last_known_gps=False, env_file=None, true_time=None, **kwargs):
     super().__init__(remotestorage, localstorage, timesource)
     # Stream represents our connection to the UART.
     self.timesource = timesource
+    # reading_times.TrueTime: readings taken before the clock was set are
+    # dated by the GPS's time.
+    self.true_time = true_time
     self.has_transmitted_device_info = False
     self.name = "UARTNMEAGPS"
     self.has_set_time = False
@@ -97,10 +100,15 @@ class UartNmeaGps(Sensor):
 
         result = self._try_write('GPS', 'last_known_gps_reading', 0) or result
 
+        # The fix's time.  gpsd-py3 gives it in UTC, without a time zone.
+        gps_time = packet.get_time(local_time=False).replace(tzinfo=datetime.timezone.utc)
+        if self.true_time:
+          self.true_time.gps_fix(gps_time)
+
         # Update time if needed.
-        if packet.get_time(local_time=False):
+        if gps_time:
           if self.interval:
-            epoch_seconds = packet.get_time(local_time=False).timestamp()
+            epoch_seconds = gps_time.timestamp()
 
             if abs(time.time() - epoch_seconds) > self.interval:
               logging.warning(

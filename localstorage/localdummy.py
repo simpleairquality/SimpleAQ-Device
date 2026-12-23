@@ -25,6 +25,12 @@ class LocalDummy(LocalStorage):
   def writejson(self, json_message):
     pass
 
+  def getmarked(self, key):
+    return []
+
+  def rewrite(self, replaced, deleted):
+    pass
+
   def close(self):
     pass
 

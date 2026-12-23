@@ -38,6 +38,7 @@ from home_assistant import HomeAssistantMqtt
 
 from timesources.systemtimesource import SystemTimeSource
 from timesources.synctimesource import SyncTimeSource
+import reading_times
 
 from sensirion_i2c_driver import LinuxI2cTransceiver
 
@@ -234,6 +235,7 @@ def main(args):
        HomeAssistantMqtt.from_env() as home_assistant:
 
     interval = int(os.getenv('simpleaq_interval'))
+    true_time = reading_times.TrueTime(os.getenv('influx_server'))
 
     with remote_storage_class(endpoint=os.getenv('influx_server'), organization=os.getenv('influx_org'), bucket=os.getenv('influx_bucket'), token=os.getenv('influx_token')) as remote:
       with LinuxI2cTransceiver(os.getenv('i2c_bus')) as i2c_transceiver:
@@ -248,7 +250,8 @@ def main(args):
                                    i2c_transceiver=i2c_transceiver,
                                    log_errors=True,
                                    env_file=FLAGS.env,
-                                   send_last_known_gps=send_last_known_gps)
+                                   send_last_known_gps=send_last_known_gps,
+                                   true_time=true_time)
             sensors.append(sensor)
           except Exception as err:
             logging.error("Failure initializing detected device: {}".format(str(err)))
@@ -285,10 +288,23 @@ def main(args):
               system_device = System(remotestorage=remote, localstorage=local_storage, timesource=timesource, log_errors=True)
               system_device._try_write("System", "error", "I2C bus stuckness was detected, and this device should be unplugged and plugged back in again.")
 
+            # Readings taken before the clock was set get their true time in
+            # local storage as soon as it is known (see reading_times.py).
+            try:
+              dated, dropped = reading_times.settle(local_storage, true_time)
+              if dated:
+                logging.info("Gave {} readings taken before the clock was set their true time.".format(dated))
+              if dropped:
+                logging.warning("Dropped {} readings taken before the clock was set, in an earlier run of the device: their time can't be known.".format(dropped))
+            except Exception as err:
+              logging.error("Failed to give readings taken before the clock was set their true time: {}".format(str(err)))
+
             # All data is written exclusively from local storage.
             logging.info("Getting rows from local storage")
             publish_rows = local_storage.getbatch(int(os.getenv("max_backlog_writes")))
-            data_json = [row[1] for row in publish_rows]
+            data_json, sent_ids, held = reading_times.prepare(publish_rows)
+            if held:
+              logging.info("{} readings taken before the clock was set wait until the time is known.".format(held))
 
             logging.info("Attempting to write {} data points to remote.".format(len(data_json)))
             # We'll try to write them in one single batch.
@@ -298,8 +314,8 @@ def main(args):
   
                 # We succeeded in writing the data.  Let's delete it from our local cache.
                 logging.info("Deleting written rows.")
-                for row in publish_rows:
-                  local_storage.deleterecord(row[0])
+                for row_id in sent_ids:
+                  local_storage.deleterecord(row_id)
 
                 # Re-arm the failure snapshot so the next outage gets diagnostics too.
                 last_write_succeeded = True

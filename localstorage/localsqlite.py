@@ -67,6 +67,21 @@ class LocalSqlite(LocalStorage):
       cursor.execute("INSERT INTO data (json) VALUES(?)", (json.dumps(json_message),))
       self.db_conn.commit()
 
+  # The rows whose JSON has `key` (with its quotes) in it.  LIKE may also
+  # match a few rows without it (_ matches any character), so callers check.
+  def getmarked(self, key):
+    with contextlib.closing(self.db_conn.cursor()) as cursor:
+      cursor.execute("SELECT * FROM data WHERE json LIKE ?", ('%"' + key + '"%',))
+      return cursor.fetchall()
+
+  # Replaces the JSON of some rows, (id, JSON text) pairs, and deletes others,
+  # in one transaction.
+  def rewrite(self, replaced, deleted):
+    with contextlib.closing(self.db_conn.cursor()) as cursor:
+      cursor.executemany("UPDATE data SET json=? WHERE id=?", [(text, row_id) for row_id, text in replaced])
+      cursor.executemany("DELETE FROM data WHERE id=?", [(row_id,) for row_id in deleted])
+      self.db_conn.commit()
+
   def __enter__(self):
     # There needs to actually be a place to put the data.
     os.makedirs(os.path.dirname(self.db_path), exist_ok=True)

@@ -2,6 +2,8 @@ import os
 
 from absl import logging
 
+import reading_times
+
 
 class Sensor(object):
   def __init__(self, remotestorage, localstorage, timesource, log_errors=False, **kwargs):
@@ -19,6 +21,16 @@ class Sensor(object):
       return float(value)
     return value
 
+  # The reading's time, and while the clock isn't set, the mark that lets the
+  # upload put the true time on it later (see reading_times.py).
+  def _stamped(self, data_json):
+    data_json['time'] = self.timesource.get_time()
+    get_mark = getattr(self.timesource, 'get_mark', None)
+    mark = get_mark() if callable(get_mark) else None
+    if isinstance(mark, dict):
+      data_json[reading_times.MARK] = mark
+    return data_json
+
   def _try_write_error(self, point, field, error):
     if self.name == 'System':
       error_field = 'error'
@@ -27,12 +39,11 @@ class Sensor(object):
 
     if self.log_errors:
       try:
-        data_json = {
+        data_json = self._stamped({
             'point': point,
             'field': field,
             error_field: str(error),
-            'time': self.timesource.get_time()
-        }
+        })
 
         self.localstorage.writejson(data_json);
       except Exception as backup_err:
@@ -41,12 +52,11 @@ class Sensor(object):
   def _try_write(self, point, field, value):
     # Always save to disk first.
     try:
-      data_json = {
+      data_json = self._stamped({
           'point': point,
           'field': field,
           'value': self._make_ints_to_float(value),
-          'time': self.timesource.get_time()
-      }
+      })
 
       self.localstorage.writejson(data_json);
 
