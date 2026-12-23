@@ -250,7 +250,8 @@ def main(args):
                                    i2c_transceiver=i2c_transceiver,
                                    log_errors=True,
                                    env_file=FLAGS.env,
-                                   send_last_known_gps=send_last_known_gps)
+                                   send_last_known_gps=send_last_known_gps,
+                                   true_time=true_time)
             sensors.append(sensor)
           except Exception as err:
             logging.error("Failure initializing detected device: {}".format(str(err)))
@@ -287,18 +288,23 @@ def main(args):
               system_device = System(remotestorage=remote, localstorage=local_storage, timesource=timesource, log_errors=True)
               system_device._try_write("System", "error", "I2C bus stuckness was detected, and this device should be unplugged and plugged back in again.")
 
+            # Readings taken before the clock was set get their true time in
+            # local storage as soon as it is known (see reading_times.py).
+            try:
+              dated, dropped = reading_times.settle(local_storage, true_time)
+              if dated:
+                logging.info("Gave {} readings taken before the clock was set their true time.".format(dated))
+              if dropped:
+                logging.warning("Dropped {} readings taken before the clock was set, in an earlier run of the device: their time can't be known.".format(dropped))
+            except Exception as err:
+              logging.error("Failed to give readings taken before the clock was set their true time: {}".format(str(err)))
+
             # All data is written exclusively from local storage.
             logging.info("Getting rows from local storage")
             publish_rows = local_storage.getbatch(int(os.getenv("max_backlog_writes")))
-            # Readings taken before the clock was set get their true time here,
-            # or wait for it (see reading_times.py).
-            data_json, sent_ids, dropped_ids = reading_times.prepare(publish_rows, true_time)
-            for row_id in dropped_ids:
-              local_storage.deleterecord(row_id)
-            if dropped_ids:
-              logging.warning("Dropped {} readings taken before the clock was set, in an earlier run of the device: their time can't be known.".format(len(dropped_ids)))
-            if len(data_json) < len(publish_rows) - len(dropped_ids):
-              logging.info("{} readings taken before the clock was set wait until the time is known.".format(len(publish_rows) - len(dropped_ids) - len(data_json)))
+            data_json, sent_ids, held = reading_times.prepare(publish_rows)
+            if held:
+              logging.info("{} readings taken before the clock was set wait until the time is known.".format(held))
 
             logging.info("Attempting to write {} data points to remote.".format(len(data_json)))
             # We'll try to write them in one single batch.

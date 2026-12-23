@@ -32,6 +32,16 @@ class LocalStorage(ABC):
   def writejson(self, json_message):
     pass
 
+  # The rows whose JSON has `key` (with its quotes) in it.
+  @abstractmethod
+  def getmarked(self, key):
+    pass
+
+  # Replaces the JSON of some rows, (id, JSON text) pairs, and deletes others.
+  @abstractmethod
+  def rewrite(self, replaced, deleted):
+    pass
+
   def __enter__(self):
     return self
 

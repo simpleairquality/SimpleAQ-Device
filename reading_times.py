@@ -8,12 +8,13 @@ a while uploaded readings stamped five days in the past when it was set up.
 
 So a reading taken while the clock isn't set is marked with the boot it was
 taken in and the seconds since that boot (a count the wrong clock doesn't
-touch).  Before an upload, once the true time is known (from the clock, when
-chrony has set it, or else from the Date of the server's answer), a marked
-reading from this boot gets its true time back.  A marked reading from an
-earlier boot can't be placed in time, so it is dropped.  While the true time
-can't be learnt (no network), marked readings wait in local storage, as they
-would for the upload anyway.
+touch).  As soon as the true time on this boot is known, settle() writes each
+marked reading's true time into local storage and takes the mark off, so the
+reading keeps it through a power cut.  The true time comes from the clock once
+chrony has set it, else from a GPS fix, else from the Date of the server's
+answer.  A marked reading from an earlier boot can't be placed in time, so it
+is dropped.  While the true time can't be learnt (no GPS fix and no network),
+marked readings wait in local storage and aren't uploaded.
 """
 import ctypes
 import ctypes.util
@@ -34,7 +35,15 @@ _TIME_ERROR = 5
 # How long a time learnt from the server is used before asking again.
 SERVER_TIME_MAX_AGE_SEC = 3600
 
+# A GPS time earlier than this is wrong: a receiver that has lost count of GPS
+# weeks (a "week rollover") gives a date about 20 years back.
+GPS_TIME_FLOOR = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
+
 _libc = None
+
+# Whether local storage may hold marked readings: at start (from an earlier
+# run) and after mark() has given one.  settle() looks only then.
+_unsettled = True
 
 
 def clock_synchronized():
@@ -68,11 +77,13 @@ def seconds_since_boot():
 
 def mark(synchronized=None, boot=None, since_boot=None):
   """The mark for a reading taken now, or None when the clock is set."""
+  global _unsettled
   if (synchronized or clock_synchronized)():
     return None
   this_boot = (boot or boot_id)()
   if not this_boot:
     return None
+  _unsettled = True
   return {'boot': this_boot, 'since_boot': round((since_boot or seconds_since_boot)(), 3)}
 
 
@@ -107,13 +118,41 @@ class TrueTime(object):
     self.since_boot = since_boot
     self.now = now or (lambda: datetime.datetime.now().astimezone())
     self.ask_server = ask_server
-    self.from_server = None   # (time, seconds since boot) learnt from the server
+    # Each a (true time, seconds since boot at that time) pair, or None.
+    self.from_clock = None    # when the clock was last seen set
+    self.from_gps = None      # the last GPS fix
+    self.from_server = None   # the server's answer
+
+  def check_clock(self):
+    """Whether the clock is set.  While it is, the time is noted, so readings
+    can still be placed if the kernel later calls the clock unset."""
+    if self.synchronized():
+      self.from_clock = (self.now(), self.since_boot())
+      return True
+    return False
+
+  def gps_fix(self, when):
+    """Takes the time of a GPS fix made just now: an aware datetime, or a
+    naive one in UTC (as gpsd-py3 and adafruit_gps give it).  Returns whether
+    it was used."""
+    if when.tzinfo is None:
+      when = when.replace(tzinfo=datetime.timezone.utc)
+    if when < GPS_TIME_FLOOR:
+      logging.warning('Not using the GPS time {}: it is earlier than any true time.'.format(when.isoformat()))
+      return False
+    if self.from_gps is None:
+      logging.info('The GPS gave the time {}.'.format(when.isoformat()))
+    self.from_gps = (when, self.since_boot())
+    return True
 
   def reference(self):
     """(a true time, the seconds since boot at that time); AS_THEY_ARE; or
     None while the true time can't be learnt."""
-    if self.synchronized():
-      return (self.now(), self.since_boot())
+    if self.check_clock():
+      return self.from_clock
+    known = [pair for pair in (self.from_gps, self.from_clock) if pair]
+    if known:
+      return max(known, key=lambda pair: pair[1])
     if self.from_server and self.since_boot() - self.from_server[1] < SERVER_TIME_MAX_AGE_SEC:
       return self.from_server
     if not self.server_url:
@@ -128,41 +167,76 @@ class TrueTime(object):
     return self.from_server
 
 
-def prepare(rows, true_time):
-  """Readies rows from local storage, (id, JSON text) pairs, for an upload.
+def placed(stamp, reference, boot):
+  """The true time a reading with this mark was taken, by `reference` (a pair
+  from TrueTime.reference()), or None when it can't be placed: it is from
+  another boot, or the mark is broken."""
+  if not isinstance(stamp, dict) or stamp.get('boot') != boot:
+    return None
+  when, at = reference
+  try:
+    return when - datetime.timedelta(seconds=at - float(stamp['since_boot']))
+  except (KeyError, TypeError, ValueError):
+    return None
 
-  Returns (to_send, sent_ids, dropped_ids): the JSON texts to upload, the ids
-  to delete once the upload succeeds, and the ids of readings that can't be
-  placed in time, to delete now.  Readings that wait are in none of them."""
-  to_send, sent_ids, dropped_ids = [], [], []
-  reference = 'not asked'
-  for row_id, text in rows:
+
+def settle(storage, true_time):
+  """Once the true time is known, writes it into each marked reading in local
+  storage and takes the mark off, so the reading keeps it through a power cut,
+  and deletes marked readings from earlier boots.  While it isn't known, does
+  nothing: the readings wait (prepare() holds them back from the upload).
+
+  Returns (dated, dropped): how many readings got their true time, and how
+  many were deleted."""
+  global _unsettled
+  if not _unsettled:
+    true_time.check_clock()
+    return 0, 0
+  reference = true_time.reference()
+  if reference is None:
+    return 0, 0
+  replaced, dropped = [], []
+  for row_id, text in storage.getmarked(MARK):
     try:
       reading = json.loads(text)
-      stamp = reading.get(MARK) if isinstance(reading, dict) else None
     except ValueError:
-      stamp = None
-    if not stamp:
-      to_send.append(text)
-      sent_ids.append(row_id)
       continue
-
-    if reference == 'not asked':
-      reference = true_time.reference()
-    if reference is None:
+    if not isinstance(reading, dict) or MARK not in reading:
       continue
-    del reading[MARK]
-    if reference != TrueTime.AS_THEY_ARE:
-      if not isinstance(stamp, dict) or stamp.get('boot') != true_time.boot:
-        dropped_ids.append(row_id)
-        continue
-      when, at = reference
-      try:
-        taken = when - datetime.timedelta(seconds=at - float(stamp['since_boot']))
-      except (KeyError, TypeError, ValueError):
-        dropped_ids.append(row_id)
+    stamp = reading.pop(MARK)
+    if stamp and reference != TrueTime.AS_THEY_ARE:
+      taken = placed(stamp, reference, true_time.boot)
+      if taken is None:
+        dropped.append(row_id)
         continue
       reading['time'] = taken.astimezone().isoformat()
-    to_send.append(json.dumps(reading))
+    replaced.append((row_id, json.dumps(reading)))
+  if replaced or dropped:
+    storage.rewrite(replaced, dropped)
+  _unsettled = False
+  return len(replaced), len(dropped)
+
+
+def is_marked(text):
+  """Whether a stored reading (JSON text) still waits for its true time."""
+  try:
+    reading = json.loads(text)
+  except ValueError:
+    return False
+  return isinstance(reading, dict) and bool(reading.get(MARK))
+
+
+def prepare(rows):
+  """Readies rows from local storage, (id, JSON text) pairs, for an upload.
+
+  Returns (to_send, sent_ids, held): the JSON texts to upload, the ids to
+  delete once the upload succeeds, and how many readings wait for their true
+  time (settle() dates them once it is known) and so are in neither."""
+  to_send, sent_ids, held = [], [], 0
+  for row_id, text in rows:
+    if is_marked(text):
+      held += 1
+      continue
+    to_send.append(text)
     sent_ids.append(row_id)
-  return to_send, sent_ids, dropped_ids
+  return to_send, sent_ids, held
