@@ -83,6 +83,15 @@ class SettingsPageTest(unittest.TestCase):
     self.assertIn('value="device-1"', page)   # the device ID stays: the app reads it
     self.assertIn('<form method="post" action="/update/">', page)
 
+  def test_every_page_fits_a_phone(self):
+    # Without the viewport tag a phone draws the page 980 px wide, tiny until zoomed.
+    pages = {'/': self.page(),
+             '/purge_warn/': self.client.get('/purge_warn/').get_data(as_text=True),
+             '/update/': self.client.post('/update/', data=self.form()).get_data(as_text=True)}
+    for path, page in pages.items():
+      self.assertIn('<meta name="viewport" content="width=device-width, initial-scale=1">', page, path)
+      self.assertIn('@media (max-width: 640px)', page, path)
+
   def test_the_page_shows_settings_saved_since_it_started(self):
     # The Bluetooth setup writes the environment file while the page is up; a
     # page still showing the old values would write them back when saved.
