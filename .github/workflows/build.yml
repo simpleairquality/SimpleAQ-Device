@@ -3,6 +3,14 @@ name: Build Image
 on:
   repository_dispatch:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Publish an existing tag (v2026.12.24) as a GitHub Release, for example to redo a failed one. Leave empty for an ordinary build.'
+        required: false
+        default: ''
+  # Every push builds an image as an artifact.  A tag named for the day
+  # (v2026.12.24, or v2026.12.24.1 for a second one that day) also publishes it
+  # as a GitHub Release: see "Making a release" in the README.
   push:
   schedule: 
     - cron: '0 0 1 * *'
@@ -13,7 +21,25 @@ jobs:
   build:
     # Pinned: ubuntu-latest moved to 26.04, which has no qemu-user-static package.
     runs-on: ubuntu-24.04
+    # Writing the release needs contents: write; nothing else here does.
+    permissions:
+      contents: write
+    env:
+      # The tag being released, or empty for an ordinary build.
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
     steps:
+    # Before the 40-minute build: a release tag must be a date, and must exist.
+    - name: Check the release tag
+      if: env.RELEASE_TAG != ''
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if ! [[ "$RELEASE_TAG" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ ]]; then
+          echo "::error::Release tags are dates: v2026.12.24, or v2026.12.24.1 for a second release that day. Not '$RELEASE_TAG'."
+          exit 1
+        fi
+        gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --silent
+
     - name: List Available Space
       run: |
         echo "Free space:"
@@ -28,6 +54,8 @@ jobs:
       uses: actions/checkout@v4
       with:
         path: SimpleAQ-Device
+        # The release tag's code; empty means the commit that started the run.
+        ref: ${{ env.RELEASE_TAG }}
 
     # We will periodically have to update PiGen to a newer version.
     # Because we've been broken by them in the past, we pin the version to prevent us from being broken by them.
@@ -57,7 +85,8 @@ jobs:
       run: |
         cd PiGen
         NOW=$(date +"%Y-%m-%d-%H%M")
-        IMAGE=SimpleAQ-${GITHUB_REF##*/}-$NOW
+        # A release is named for its tag: SimpleAQ-v2026.12.24.
+        IMAGE=SimpleAQ-${RELEASE_TAG:-${GITHUB_REF##*/}-$NOW}
         echo IMG_NAME=$IMAGE                        > config
         echo DEPLOY_COMPRESSION=none               >> config
         echo TARGET_HOSTNAME=simpleaq              >> config
@@ -100,7 +129,57 @@ jobs:
         name: ${{ steps.config.outputs.image }}
         path: PiGen/deploy/${{ steps.imagefile.outputs.imagefile }}
 
+    # A release gets the image compressed with xz, which Raspberry Pi Imager
+    # and balenaEtcher open as it is (a release file can't exceed 2 GiB),
+    # and its SHA-256.
+    - name: Compress the image for the release
+      id: release_files
+      if: env.RELEASE_TAG != ''
+      run: |
+        cd PiGen/deploy
+        mv "${{ steps.imagefile.outputs.imagefile }}" "SimpleAQ-$RELEASE_TAG.img"
+        xz -T0 -6 "SimpleAQ-$RELEASE_TAG.img"
+        file="SimpleAQ-$RELEASE_TAG.img.xz"
+        sha256sum "$file" > "$file.sha256"
+        ls -l "$file" "$file.sha256"
+        echo "file=$file" >> "$GITHUB_OUTPUT"
+
+    # The release notes are the tag's message, then how to install.  Running
+    # again for the same tag replaces the files and keeps the page.
+    - name: Publish the release
+      if: env.RELEASE_TAG != ''
+      env:
+        GH_TOKEN: ${{ github.token }}
+        FILE: ${{ steps.release_files.outputs.file }}
+      run: |
+        cd PiGen/deploy
+        object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.type + " " + .object.sha')
+        if [ "${object%% *}" = tag ]; then
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/${object#* }" --jq .message \
+            | sed '/-----BEGIN PGP SIGNATURE-----/,$d' > notes.md
+        else
+          : > notes.md
+        fi
+        cat >> notes.md <<EOF
+
+        ## Installing
+
+        Download \`$FILE\` and write it to a MicroSD card with [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (Choose OS, then Use Custom; answer No to OS customisation) or balenaEtcher. Neither needs it unpacked. The README has the steps for \`dd\`. Then set the device up at https://www.simpleaq.org/setup.
+
+        SHA-256: \`$(cut -d' ' -f1 "$FILE.sha256")\`
+        EOF
+        if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          gh release upload "$RELEASE_TAG" "$FILE" "$FILE.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+        else
+          gh release create "$RELEASE_TAG" "$FILE" "$FILE.sha256" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "SimpleAQ firmware $RELEASE_TAG" --notes-file notes.md
+        fi
+        echo "::notice::Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG"
+
   build_debug:
+    # Not when redoing a release by hand: that run is for the release image.
+    if: ${{ !inputs.release_tag }}
     # Pinned: ubuntu-latest moved to 26.04, which has no qemu-user-static package.
     runs-on: ubuntu-24.04
     steps:
