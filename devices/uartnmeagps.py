@@ -173,8 +173,9 @@ class UartNmeaGps(Sensor):
   def publish(self):
     logging.info('Publishing GPS data')
 
-
     result = False
+    # Whether this reading's position has been written, live or last-known.
+    position_written = False
     try:
       if not self.has_transmitted_device_info:
         try:
@@ -211,20 +212,6 @@ class UartNmeaGps(Sensor):
         # See if we have latitude and longitude
         latitude, longitude = packet.position()
 
-        self.last_known_latitude = latitude
-        self.last_known_longitude = longitude
-
-        # Save the last-known lat and lon.
-        if self.env_file:
-          dotenv.set_key(
-              self.env_file,
-              'last_latitude',
-              str(latitude))
-          dotenv.set_key(
-              self.env_file,
-              'last_longitude',
-              str(longitude))
-
         # Write latitude and longitude
         try:
           result = self._try_write('GPS', 'latitude_degrees', latitude) or result
@@ -239,6 +226,14 @@ class UartNmeaGps(Sensor):
           raise err
 
         result = self._try_write('GPS', 'last_known_gps_reading', 0) or result
+        position_written = True
+
+        # Then save them as the last-known position.  This used to come first,
+        # so that when the environment file couldn't be written the fix was
+        # lost too (issue #91).
+        self.last_known_latitude = latitude
+        self.last_known_longitude = longitude
+        self._save_last_known(latitude, longitude)
 
         # The fix's time.  gpsd-py3 gives it in UTC, without a time zone.
         gps_time = packet.get_time(local_time=False).replace(tzinfo=datetime.timezone.utc)
@@ -260,18 +255,45 @@ class UartNmeaGps(Sensor):
               self.timesource.set_time(datetime.datetime.now())
               self.has_set_time = True
       else:
-        logging.warn("UARTNMEAGPS had no fix data available.")
+        logging.warning("UARTNMEAGPS had no fix data available.")
 
         # If available, send the last-known GPS
-        if self.send_last_known_gps:
-          # If desired, send the last-known GPS values.
-          if self.last_known_latitude is not None and self.last_known_longitude is not None and self.last_known_latitude != "" and self.last_known_longitude != "":
-            result = self._try_write('GPS', 'latitude_degrees', float(self.last_known_latitude)) or result
-            result = self._try_write('GPS', 'longitude_degrees', float(self.last_known_longitude)) or result
-            result = self._try_write('GPS', 'last_known_gps_reading', 1) or result
+        result = self._send_last_known() or result
+        position_written = True
 
     except Exception as err:
       logging.error("Error getting data from GPS.  Is this sensor correctly installed and the cable attached tightly:  " + str(err));
       result = self.name
+      # gpsd has gone away, or the fix couldn't be read: the device hasn't
+      # moved for that, so say where it was last known to be, as when there's
+      # no fix (issue #91).  The error is still reported.
+      if not position_written:
+        self._send_last_known()
 
     return result
+
+  def _send_last_known(self):
+    """Writes the last-known position, marked as last-known, if that is wanted
+    and there is one.  Returns what _try_write returns, and never raises."""
+    if not self.send_last_known_gps:
+      return False
+    try:
+      latitude = float(self.last_known_latitude)
+      longitude = float(self.last_known_longitude)
+    except (TypeError, ValueError):
+      # None yet (None, or ''), or the environment file has something else.
+      return False
+    result = self._try_write('GPS', 'latitude_degrees', latitude)
+    result = self._try_write('GPS', 'longitude_degrees', longitude) or result
+    result = self._try_write('GPS', 'last_known_gps_reading', 1) or result
+    return result
+
+  def _save_last_known(self, latitude, longitude):
+    """Saves the position in the environment file, for after a restart."""
+    if not self.env_file:
+      return
+    try:
+      dotenv.set_key(self.env_file, 'last_latitude', str(latitude))
+      dotenv.set_key(self.env_file, 'last_longitude', str(longitude))
+    except Exception as err:
+      logging.warning('Could not save the last-known position: {}'.format(err))
