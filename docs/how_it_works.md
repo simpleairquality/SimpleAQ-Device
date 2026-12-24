@@ -14,10 +14,16 @@ Attached to the Raspberry Pi will be a GPS unit and a suite of other optional se
 
 While the SimpleAQ firmware is designed primarily to support [I2C](https://en.wikipedia.org/wiki/I%C2%B2C) devices, we can theoretically support any device through the Raspberry Pi's [GPIO](https://en.wikipedia.org/wiki/General-purpose_input/output) pins.
 At the time of this writing, we support:
--[Adafruit's GPS unit](../devices/gps.py)
+-[Adafruit's GPS unit](../devices/gps.py) (the Mini GPS PA1010D, on I2C)
+-[A UART/NMEA GPS](../devices/uartnmeagps.py) on the Raspberry Pi's serial pins, read through [gpsd](https://gpsd.io/)
 -[Adafruit's PM25 unit](../devices/pm25.py)
 -[Adafruit's BME688 unit](../devices/bme688.py)
--[Sensirion SEN54 and SEN55](../devices/sen5xply)
+-[Sensirion SEN54 and SEN55](../devices/sen5x.py)
+
+A UART/NMEA GPS should be set to 9600 baud before it is fitted.
+gpsd is meant to find the GPS's speed by itself, and the SimpleAQ service also looks for it when it starts, but at other speeds this has been slow or unreliable (see [issue #73](https://github.com/simpleairquality/SimpleAQ-Device/issues/73)).
+Some come set to another speed: the Beitian BE-180 in that issue talked at 38400 baud.
+For a GPS built on a u-blox chip, u-blox's [u-center](https://www.u-blox.com/en/product/u-center) can change the speed of its UART1 port and save the setting on the GPS, so that it keeps it when powered off.
 
 We welcome pull requests that add support for additional I2C devices, and will consider pull requests adding GPIO devices.
 Devices are automatically detected by the [SimpleAQ service](../simpleaq.py), so no additional configuration is necessary beyond simply attaching the devices to the Raspberry Pi through I2C and inserting a MicroSD card with the firmware image on it.
