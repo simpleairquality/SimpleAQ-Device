@@ -63,7 +63,8 @@ SOURCE_LABELS = {
     'PCBArtistsDecibel': 'sound meter',
 }
 
-# SEN5X / SEN6X particle fields: pm1.0_ug_m3 and so on.
+# Particle fields: pm1.0_ug_m3 and so on, from the SEN5X, the SEN6X and the
+# PMSA003I (devices/pm25.py).
 SENSIRION_PM = {
     'pm1.0': ('PM1', 'pm1'),
     'pm2.5': ('PM2.5', 'pm25'),
@@ -71,12 +72,8 @@ SENSIRION_PM = {
     'pm10.0': ('PM10', 'pm10'),
 }
 
-# The PMSA003I's names (Adafruit's): pm10 is PM1.0, pm100 is PM10.
-PLANTOWER_PM = {
-    'pm10': ('PM1', 'pm1'),
-    'pm25': ('PM2.5', 'pm25'),
-    'pm100': ('PM10', 'pm10'),
-}
+# Sensors whose particle readings are whole numbers.
+WHOLE_PM = {'PM25'}
 
 
 def _label(point):
@@ -113,28 +110,22 @@ def describe(point, field):
     return dict(name='Pressure ({})'.format(source), device_class='atmospheric_pressure',
                 unit_of_measurement='hPa', suggested_display_precision=1)
 
-  match = re.fullmatch(r'(pm[0-9.]+)_ug_m3', field)
+  match = re.fullmatch(r'(pm[0-9.]+)(_standard)?_ug_m3', field)
   if match and match.group(1) in SENSIRION_PM:
     name, device_class = SENSIRION_PM[match.group(1)]
-    description = dict(name='{} ({})'.format(name, source), unit_of_measurement=UG_M3,
-                       suggested_display_precision=1)
+    description = dict(name='{}{} ({})'.format(name, ' standard' if match.group(2) else '', source),
+                       unit_of_measurement=UG_M3,
+                       suggested_display_precision=0 if point in WHOLE_PM else 1)
     if device_class:
       description['device_class'] = device_class
+    if match.group(2):
+      # The PMSA003I's CF=1 values, beside the ones for the air around it.
+      description['enabled_by_default'] = False
     return description
 
-  match = re.fullmatch(r'(pm10|pm25|pm100) (env|standard) ug per m3', field)
+  match = re.fullmatch(r'particles_over_([0-9]+(?:\.[0-9]+)?)um_per_dL', field)
   if match:
-    name, device_class = PLANTOWER_PM[match.group(1)]
-    if match.group(2) == 'env':
-      return dict(name='{} ({})'.format(name, source), device_class=device_class,
-                  unit_of_measurement=UG_M3, suggested_display_precision=0)
-    return dict(name='{} standard ({})'.format(name, source), device_class=device_class,
-                unit_of_measurement=UG_M3, suggested_display_precision=0,
-                enabled_by_default=False)
-
-  match = re.fullmatch(r'particles ([0-9]+)um per dL', field)
-  if match:
-    size = int(match.group(1)) / 10
+    size = float(match.group(1))
     return dict(name='Particles over {:g} {} ({})'.format(size, MICRO, source),
                 unit_of_measurement='per 0.1 L', suggested_display_precision=0,
                 enabled_by_default=False)
