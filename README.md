@@ -8,20 +8,21 @@ If you want a more detailed overview of the design, see our [design document](do
 
 ## Downloading an Image
 
-First, you will have to select the image you want.
-You can find an image by selecting [Actions](/actions) in this repository, then selecting a successful Build Image run.
-Then, at the bottom of the page you will see Artifacts.
-Click the artifact to download it.
+Download the newest image from [Releases](https://github.com/simpleairquality/SimpleAQ-Device/releases/latest): the file named like `SimpleAQ-v2026.12.24.img.xz`.
+Releases are named for the day they were made.
+Each one says what changed, and gives the file's SHA-256 if you want to check your download (`sha256sum -c SimpleAQ-v2026.12.24.img.xz.sha256`).
+
+For an image of code that isn't released yet, select [Actions](/actions) in this repository, then a successful Build Image run.
+At the bottom of its page are Artifacts: the one without INSECURE-DEBUG in its name is the image, zipped (`unzip` it to get the `.img` file).
 
 ## Writing the Image
 
-You can unzip your image with
-```bash
-unzip your_downloaded_image_file.zip
-```
+The easiest way is [Raspberry Pi Imager](https://www.raspberrypi.com/software/): choose your Raspberry Pi model, then Choose OS, Use Custom, and the `.img.xz` file you downloaded, then your MicroSD card.
+When it asks whether to apply OS customisation settings, answer **No**: the device is set up on the SimpleAQ website after it starts.
+[balenaEtcher](https://etcher.balena.io/) works too.
+Neither needs the file unpacked.
 
-Once you have the contained `.img` file, you can write it to your MicroSD card.
-First, you will need to find the device corresponding to your MicroSD card.
+To write it from a Linux command line instead, first find the device corresponding to your MicroSD card.
 ```bash
 sudo fdisk -l | grep MicroSD -B 1 -A 5
 ```
@@ -47,12 +48,26 @@ In any event, if your device is mounted, the following step will not work.
 
 Now we will write your image with
 ```bash
-sudo dd bs=4M of=/dev/sdx if=your_image_file.img 
+xzcat SimpleAQ-v2026.12.24.img.xz | sudo dd bs=4M of=/dev/sdx conv=fsync status=progress
 ```
 where `x` is your device's letter that you found with `fdisk` above.
+(For an unzipped `.img` from Actions: `sudo dd bs=4M of=/dev/sdx if=your_image_file.img conv=fsync status=progress`.)
 This step may take a while.
 
 You should now be able to mount the `ext4` Linux partition of your written image to inspect the written files.
+
+## Making a release
+
+For maintainers.
+Tag the commit on `main` with the day's date, with a message saying what changed for people installing it, and push the tag:
+```bash
+git tag -a v2026.12.24 -m "What changed since the last release." origin/main
+git push origin v2026.12.24
+```
+A second release on the same day is `v2026.12.24.1`.
+The tag starts the Build Image workflow, which builds the image (about 45 minutes), compresses it, and publishes a release with the tag's message, the image and its SHA-256.
+A tag that isn't a date fails at once.
+If the release fails part way, run Build Image again from [Actions](/actions) with the tag as `release_tag`: it builds that tag's code and replaces the release's files.
 
 # Dev Quickstart
 
