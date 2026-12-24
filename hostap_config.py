@@ -58,9 +58,11 @@ def main():
   local_psk = get_wifi_field('802-11-wireless-security.psk') 
 
   num_data_points = "Database Error"
+  size = ''
   with LocalSqlite(os.getenv("sqlite_db_path")) as local_storage:
     try:
       num_data_points = local_storage.countrecords()
+      size = rough_size(download_size(local_storage, num_data_points))
     except Exception:
       # Don't let this break things.
       pass
@@ -73,6 +75,7 @@ def main():
       'index.html',
       warn_message=warn_message,
       num_data_points=num_data_points,
+      download_size=size,
       local_wifi_network=local_ssid,
       # Never the saved secrets themselves: anyone who joins the setup wifi can
       # read this page.  See settings_safety.SAVED.
@@ -101,6 +104,43 @@ def main():
       mqtt_tls_on=('selected' if os.getenv('mqtt_tls') == '1' else ''),
       homeassistant_discovery_prefix=os.getenv('homeassistant_discovery_prefix', ''),
       mac_addr=str(get_mac()))
+
+# The download is named after the device (issue #102).  The readings in it
+# don't say which device took them, and someone downloading from several
+# devices got several files all called simpleaq.ndjson.  A device not set up
+# for SimpleAQ (none yet, or a private InfluxDB) keeps that name.
+DEVICE_ID_RE = re.compile(r'[A-Za-z0-9_-]{1,64}')
+
+def download_name():
+  device_id = os.getenv('influx_bucket') or ''
+  if (os.getenv('endpoint_type') != 'SIMPLEAQ' or device_id.startswith('YOUR_')
+      or not DEVICE_ID_RE.fullmatch(device_id)):
+    return 'simpleaq.ndjson'
+  return device_id + '.ndjson'
+
+# About how big the download is (issue #103), so that whoever starts it has an
+# idea how long they'll be there.  Worked out from the newest readings, not all
+# of them: adding up every row's length would read the whole database from the
+# SD card each time the page is opened, and a backlog can be large.
+SIZE_SAMPLE_ROWS = 200
+
+def download_size(local_storage, count):
+  """About how many bytes the download of `count` readings is."""
+  rows = local_storage.getrecent(SIZE_SAMPLE_ROWS)
+  if not rows:
+    return 0
+  # Each reading is a line of JSON as stored (ASCII), and its newline.
+  return count * sum(len(row[1]) + 1 for row in rows) / len(rows)
+
+def rough_size(size):
+  """`size` in bytes as a rough figure, such as "about 12 MB"."""
+  if size <= 0:
+    return ''
+  for unit, scale in (('GB', 1e9), ('MB', 1e6), ('kB', 1e3)):
+    if size >= scale:
+      value = size / scale
+      return 'about {} {}'.format(('{:.1f}' if value < 9.95 else '{:.0f}').format(value), unit)
+  return 'under 1 kB'
 
 @app.route('/simpleaq.ndjson', methods=('GET',))
 def download():
@@ -150,7 +190,8 @@ def download():
   cursor = db_conn.cursor()
   cursor.execute("SELECT * FROM data")
 
-  return Response(generate(db_conn, cursor), mimetype='application/x-ndjson')
+  return Response(generate(db_conn, cursor), mimetype='application/x-ndjson',
+                  headers={'Content-Disposition': 'attachment; filename="{}"'.format(download_name())})
 
 @app.route('/update/', methods=('GET', 'POST'))
 def update():

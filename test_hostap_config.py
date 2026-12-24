@@ -116,6 +116,56 @@ class SettingsPageTest(unittest.TestCase):
     lines = self.client.get('/simpleaq.ndjson').get_data(as_text=True).splitlines()
     self.assertEqual([json.loads(line) for line in lines], [reading])
 
+  def store(self, *readings):
+    from localstorage.localsqlite import LocalSqlite
+    os.makedirs(os.path.dirname(os.environ['sqlite_db_path']), exist_ok=True)
+    with LocalSqlite(os.environ['sqlite_db_path']) as storage:
+      for reading in readings:
+        storage.writejson(reading)
+
+  def reading(self, n, field='device_uptime_sec'):
+    return {'point': 'System', 'field': field, 'value': float(n), 'time': '2026-12-14T00:00:00Z'}
+
+  def test_the_download_is_named_after_the_device(self):
+    response = self.client.get('/simpleaq.ndjson')
+    self.assertEqual(response.headers['Content-Disposition'], 'attachment; filename="device-1.ndjson"')
+
+  def test_the_download_keeps_its_old_name_without_a_simpleaq_device_id(self):
+    for key, value in [('influx_bucket', 'YOUR_BUCKET_HERE'),   # not set up yet
+                       ('influx_bucket', 'a "quoted" name'),     # not a device ID
+                       ('influx_bucket', ''),
+                       ('endpoint_type', 'INFLUXDB')]:           # a private InfluxDB's bucket
+      with self.subTest(key=key, value=value):
+        dotenv.set_key(self.env_file, 'endpoint_type', 'SIMPLEAQ', quote_mode='always')
+        dotenv.set_key(self.env_file, 'influx_bucket', 'device-1', quote_mode='always')
+        dotenv.set_key(self.env_file, key, value, quote_mode='always')
+        response = self.client.get('/simpleaq.ndjson')
+        self.assertEqual(response.headers['Content-Disposition'], 'attachment; filename="simpleaq.ndjson"')
+
+  def test_the_page_says_about_how_big_the_download_is(self):
+    self.store(*[self.reading(n) for n in range(50)])
+    size = len(self.client.get('/simpleaq.ndjson').get_data())
+    # Fifty readings are all in the sample, so the figure is the download's own.
+    self.assertGreater(size, 1000)
+    self.assertIn('50, {} to download'.format(hostap_config.rough_size(size)), self.page())
+
+  def test_the_size_is_worked_out_from_the_newest_readings(self):
+    self.store(self.reading(1, field='x' * 1000), self.reading(2), self.reading(3))
+    newest = len(json.dumps(self.reading(3))) + 1
+    from localstorage.localsqlite import LocalSqlite
+    with mock.patch.object(hostap_config, 'SIZE_SAMPLE_ROWS', 2), \
+         LocalSqlite(os.environ['sqlite_db_path']) as storage:
+      self.assertEqual(hostap_config.download_size(storage, 3), 3 * newest)
+
+  def test_an_empty_device_shows_no_size(self):
+    page = self.page()
+    self.assertNotIn('to download', page)
+
+  def test_rough_sizes(self):
+    for size, words in [(0, ''), (500, 'under 1 kB'), (1500, 'about 1.5 kB'), (9990, 'about 10 kB'),
+                        (250000, 'about 250 kB'), (12345678, 'about 12 MB'), (3.4e9, 'about 3.4 GB')]:
+      self.assertEqual(hostap_config.rough_size(size), words, size)
+
   def test_a_device_not_set_up_shows_its_placeholder(self):
     dotenv.set_key(self.env_file, 'influx_token', 'YOUR_TOKEN_HERE', quote_mode='always')
     self.assertIn('value="YOUR_TOKEN_HERE"', self.page())
