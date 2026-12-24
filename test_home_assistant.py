@@ -55,12 +55,15 @@ DRIVER_READINGS = [
     ('BMP3XX', 'pressure_hPa', 'Pressure (BMP3XX)'),
     ('LPS28', 'pressure_hPa', 'Pressure (LPS28)'),
     ('BME688', 'voc_ohms', 'Gas resistance (BME688)'),
-    ('PM25', 'pm25 env ug per m3', 'PM2.5 (PMSA003I)'),
-    ('PM25', 'pm10 env ug per m3', 'PM1 (PMSA003I)'),
-    ('PM25', 'pm100 env ug per m3', 'PM10 (PMSA003I)'),
-    ('PM25', 'pm25 standard ug per m3', 'PM2.5 standard (PMSA003I)'),
-    ('PM25', 'particles 03um per dL', 'Particles over 0.3 μm (PMSA003I)'),
-    ('PM25', 'particles 100um per dL', 'Particles over 10 μm (PMSA003I)'),
+    ('PM25', 'pm2.5_ug_m3', 'PM2.5 (PMSA003I)'),
+    ('PM25', 'pm1.0_ug_m3', 'PM1 (PMSA003I)'),
+    ('PM25', 'pm10.0_ug_m3', 'PM10 (PMSA003I)'),
+    ('PM25', 'pm1.0_standard_ug_m3', 'PM1 standard (PMSA003I)'),
+    ('PM25', 'pm2.5_standard_ug_m3', 'PM2.5 standard (PMSA003I)'),
+    ('PM25', 'pm10.0_standard_ug_m3', 'PM10 standard (PMSA003I)'),
+    ('PM25', 'particles_over_0.3um_per_dL', 'Particles over 0.3 μm (PMSA003I)'),
+    ('PM25', 'particles_over_2.5um_per_dL', 'Particles over 2.5 μm (PMSA003I)'),
+    ('PM25', 'particles_over_10.0um_per_dL', 'Particles over 10 μm (PMSA003I)'),
     ('PCBArtistsDecibel', 'sound_level_dB', 'Sound level'),
     ('DFRobotMultiGasNH3', 'NH3_concentration_ppm', 'NH3'),
     ('DFRobotMultiGasNH3', 'NH3_uncorrected_concentration_ppm', 'NH3 (uncorrected)'),
@@ -98,18 +101,23 @@ class DescribeTest(unittest.TestCase):
     # Home Assistant's ammonia and oxygen have no class taking these units.
     self.assertNotIn('device_class', home_assistant.describe('DFRobotMultiGasNH3', 'NH3_concentration_ppm'))
     self.assertEqual(home_assistant.describe('DFRobotMultiGasO2', 'O2_concentration_percent')['unit_of_measurement'], '%')
-    # The PMSA003I's "pm10" is PM1.0, and its "pm100" is PM10.
-    self.assertEqual(home_assistant.describe('PM25', 'pm10 env ug per m3')['device_class'], 'pm1')
-    self.assertEqual(home_assistant.describe('PM25', 'pm100 env ug per m3')['device_class'], 'pm10')
+    # The PMSA003I's particles are the same kinds as the SEN5X's, in whole numbers.
+    self.assertEqual(home_assistant.describe('PM25', 'pm2.5_ug_m3'),
+                     dict(name='PM2.5 (PMSA003I)', device_class='pm25', unit_of_measurement='μg/m³',
+                          suggested_display_precision=0))
+    self.assertEqual(home_assistant.describe('PM25', 'pm1.0_ug_m3')['device_class'], 'pm1')
+    self.assertEqual(home_assistant.describe('PM25', 'pm10.0_standard_ug_m3')['device_class'], 'pm10')
+    self.assertEqual(home_assistant.describe('SEN5X', 'pm2.5_ug_m3')['suggested_display_precision'], 1)
 
   def test_secondary_readings_start_disabled(self):
-    for point, field in [('PM25', 'pm25 standard ug per m3'), ('PM25', 'particles 03um per dL'),
+    for point, field in [('PM25', 'pm2.5_standard_ug_m3'), ('PM25', 'particles_over_0.3um_per_dL'),
                          ('DFRobotMultiGasNH3', 'NH3_uncorrected_concentration_ppm'),
                          ('DFRobotMultiGasNH3', 'temperature_C'), ('System', 'service_uptime_sec'),
                          ('SEN5X', 'voc_raw_ticks'), ('SEN6X', 'nox_raw_ticks')]:
       with self.subTest(field=field):
         self.assertIs(home_assistant.describe(point, field)['enabled_by_default'], False)
     self.assertNotIn('enabled_by_default', home_assistant.describe('SEN5X', 'pm2.5_ug_m3'))
+    self.assertNotIn('enabled_by_default', home_assistant.describe('PM25', 'pm2.5_ug_m3'))
 
   def test_raw_gas_signals(self):
     self.assertEqual(home_assistant.describe('SEN5X', 'voc_raw_ticks'),
@@ -122,7 +130,8 @@ class DescribeTest(unittest.TestCase):
 
   def test_object_ids(self):
     self.assertEqual(home_assistant.object_id('SEN5X', 'pm2.5_ug_m3'), 'sen5x_pm2_5_ug_m3')
-    self.assertEqual(home_assistant.object_id('PM25', 'particles 03um per dL'), 'pm25_particles_03um_per_dl')
+    self.assertEqual(home_assistant.object_id('PM25', 'pm2.5_ug_m3'), 'pm25_pm2_5_ug_m3')
+    self.assertEqual(home_assistant.object_id('PM25', 'particles_over_0.3um_per_dL'), 'pm25_particles_over_0_3um_per_dl')
 
 
 class NodeIdTest(unittest.TestCase):
