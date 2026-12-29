@@ -98,7 +98,7 @@ class SetupWifiTest(unittest.TestCase):
     setup_wifi.restart_if_running(run=self.runs.append)
     self.assertEqual(self.runs, [['systemctl', '--no-block', 'try-restart', 'simpleaq-ap.service']])
 
-  # from_environment, as rc.local runs it at each start
+  # from_environment, as the setup wifi's service runs it before each start
 
   def test_a_new_device_gets_its_name_from_the_machine_id(self):
     self.set_environment('simpleaq_hostapd_name=SimpleAQ\nsimpleaq_hostapd_password=SimpleAQ\n'
@@ -108,6 +108,15 @@ class SetupWifiTest(unittest.TestCase):
     self.assertIn('simpleaq_hostapd_name=SimpleAQ-4dfb\n', read(self.environment))
     self.assertIn("influx_bucket='device-1'\n", read(self.environment))
     self.assertEqual(self.runs, [['systemctl', '--no-block', 'try-restart', 'simpleaq-ap.service']])
+
+  def test_before_a_start_nothing_is_restarted(self):
+    # simpleaq-ap-interface runs it with --no-restart while the service is
+    # starting: a restart then would kill that start (seen at first boot).
+    self.set_environment('simpleaq_hostapd_name=SimpleAQ\nsimpleaq_hostapd_password=SimpleAQ\n')
+    self.assertTrue(setup_wifi.from_environment(self.environment, self.conf, self.machine_id,
+                                                run=self.runs.append, say=self.said.append, restart=False))
+    self.assertEqual(setup_wifi.read_conf(self.conf)['ssid'], 'SimpleAQ-4dfb')
+    self.assertEqual(self.runs, [])
 
   def test_the_next_start_changes_nothing(self):
     self.set_environment('simpleaq_hostapd_name=SimpleAQ\nsimpleaq_hostapd_password=SimpleAQ\n')
@@ -236,19 +245,25 @@ class ImageFilesTest(unittest.TestCase):
       result = subprocess.run([shell, '-n', os.path.join(FILES, name)], capture_output=True, text=True)
       self.assertEqual(result.returncode, 0, name + ': ' + result.stderr)
 
-  def test_rc_local_names_the_setup_wifi_before_the_firewall(self):
+  def test_rc_local_leaves_the_setup_wifi_to_its_service(self):
     rc_local = read(FILES, 'rc.local')
-    call = rc_local.index('python3 /simpleaq/setup_wifi.py from-environment || true\n')
-    self.assertLess(call, rc_local.index('iptables-legacy -A INPUT -i wlan0 -j DROP'))
+    self.assertNotIn('setup_wifi', rc_local)
     self.assertNotIn('nmcli', rc_local)
     self.assertNotIn('sed ', rc_local)
+
+  def test_the_service_applies_the_saved_settings_before_hostapd_starts(self):
+    interface = read(FILES, 'simpleaq-ap-interface')
+    self.assertIn('python3 /simpleaq/setup_wifi.py from-environment --no-restart || true\n', interface)
+    service = read(FILES, 'simpleaq-ap.service')
+    self.assertLess(service.index('ExecStartPre=/usr/local/bin/simpleaq-ap-interface'),
+                    service.index('ExecStart=/usr/sbin/hostapd'))
 
   def test_the_debug_build_still_drops_only_the_firewall_lines(self):
     # 03-run.sh makes the debug build's rc.local with this sed.
     result = subprocess.run(['sed', '/^# Don.t allow any connections/,/-j DROP$/d', os.path.join(FILES, 'rc.local')],
                             capture_output=True, text=True, check=True)
     self.assertNotIn('iptables', result.stdout)
-    self.assertIn('setup_wifi.py from-environment', result.stdout)
+    self.assertIn('exit 0', result.stdout)
 
   def test_the_channel_script_follows_the_home_wifi(self):
     # Run the dispatcher script with iw, logger and systemctl stood in for.
@@ -286,6 +301,45 @@ class ImageFilesTest(unittest.TestCase):
     subprocess.run(['bash', script_path, 'ap0', 'up'], env=environment, check=True)
     subprocess.run(['bash', script_path, 'wlan0', 'down'], env=environment, check=True)
     self.assertFalse(os.path.exists(log))
+
+  def run_interface_script(self, link):
+    # simpleaq-ap-interface with iw, nmcli, ip, sysctl, iptables-legacy and
+    # python3 stood in for; returns the channel it leaves in hostapd's file.
+    directory = tempfile.TemporaryDirectory()
+    self.addCleanup(directory.cleanup)
+    bin_dir = os.path.join(directory.name, 'bin')
+    os.mkdir(bin_dir)
+    log = os.path.join(directory.name, 'log')
+    stand_ins = {
+        'iw': 'case "$*" in *" link") echo "%s";; *" info") echo "Interface wlan0"; '
+              'echo "	channel 1 (2412 MHz), width: 20 MHz";; *) exit 0;; esac' % link,
+        'nmcli': 'echo wlan0',
+        'ip': 'exit 0',
+        'sysctl': 'exit 0',
+        'iptables-legacy': 'exit 0',
+        'python3': 'echo "python3 $*" >> ' + log,
+    }
+    for name, body in stand_ins.items():
+      with open(os.path.join(bin_dir, name), 'w') as f:
+        f.write('#!/bin/sh\n' + body + '\n')
+      os.chmod(os.path.join(bin_dir, name), 0o755)
+    conf = os.path.join(directory.name, 'simpleaq.conf')
+    with open(conf, 'w') as f:
+      f.write(read(FILES, 'simpleaq-ap.conf'))
+    script = read(FILES, 'simpleaq-ap-interface').replace('CONF=' + setup_wifi.CONF_FILE, 'CONF=' + conf)
+    script_path = os.path.join(directory.name, 'interface')
+    with open(script_path, 'w') as f:
+      f.write(script)
+    environment = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ['PATH'])
+    subprocess.run(['bash', script_path], env=environment, check=True)
+    self.assertIn('python3 /simpleaq/setup_wifi.py from-environment --no-restart', read(log))
+    return setup_wifi.read_conf(conf)['channel']
+
+  def test_an_idle_home_wifi_leaves_the_default_channel(self):
+    self.assertEqual(self.run_interface_script('Not connected.'), '4')
+
+  def test_a_connected_home_wifi_sets_the_channel(self):
+    self.assertEqual(self.run_interface_script('Connected to 02:00:00:00:00:01 (on wlan0)'), '1')
 
   def test_the_settings_page_runs_no_shell(self):
     with open(os.path.join(HERE, 'hostap_config.py')) as f:

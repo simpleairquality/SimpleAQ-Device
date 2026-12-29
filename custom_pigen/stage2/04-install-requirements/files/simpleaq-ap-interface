@@ -5,8 +5,9 @@
 #   wlan0 (wifi-watchdog.sh) removes it.
 # - Gives it the setup wifi's address.  NetworkManager leaves ap0 alone
 #   (NetworkManager.conf).
-# - Puts the setup wifi on the home wifi's channel when wlan0 is on one (see
-#   90-simpleaq-ap-channel).
+# - Names the setup wifi and applies its saved settings (setup_wifi.py).
+# - Puts the setup wifi on the home wifi's channel when wlan0 is connected
+#   (see 90-simpleaq-ap-channel).
 # - Lets phones on the setup wifi through to the home wifi, as
 #   NetworkManager's shared mode did: forwarding, masquerading, and the same
 #   forwarding rules.
@@ -30,9 +31,20 @@ if ! ip link show "$AP_IFACE" &>/dev/null; then
 fi
 ip addr replace "$ADDRESS" dev "$AP_IFACE"
 
-CHANNEL=$(iw dev "$IFACE" info 2>/dev/null | awk '/channel/ {print $2; exit}')
-if [[ "$CHANNEL" =~ ^[0-9]+$ ]] && [ "$CHANNEL" -ge 1 ] && [ "$CHANNEL" -le 14 ]; then
-    sed -i "s/^channel=.*/channel=$CHANNEL/" "$CONF"
+# Name the setup wifi and apply the name, password and hidden setting saved
+# in /etc/environment (setup_wifi.py) before hostapd reads its file.  This
+# was in rc.local, whose restart at first boot (a new name) killed this
+# service while it was still starting.  A failure must not stop hostapd.
+python3 /simpleaq/setup_wifi.py from-environment --no-restart || true
+
+# Only a connected wlan0 has a channel worth following: an idle one reports
+# whatever channel it last scanned, which put the setup wifi on channel 1
+# instead of its default.
+if iw dev "$IFACE" link 2>/dev/null | grep -q '^Connected to'; then
+    CHANNEL=$(iw dev "$IFACE" info 2>/dev/null | awk '/channel/ {print $2; exit}')
+    if [[ "$CHANNEL" =~ ^[0-9]+$ ]] && [ "$CHANNEL" -ge 1 ] && [ "$CHANNEL" -le 14 ]; then
+        sed -i "s/^channel=.*/channel=$CHANNEL/" "$CONF"
+    fi
 fi
 
 sysctl -q -w net.ipv4.ip_forward=1

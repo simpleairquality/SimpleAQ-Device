@@ -107,10 +107,12 @@ def setup_wifi_name(saved_name, machine_id_file=None):
 
 
 def from_environment(environment_file=None, conf_file=None, machine_id_file=None,
-                     run=subprocess.run, say=print):
-  """What rc.local does at each start: names the setup wifi, writes the name
-  back to the environment file, and applies the saved name, password and
-  hidden setting to hostapd's file, restarting hostapd if anything changed.
+                     run=subprocess.run, say=print, restart=True):
+  """What simpleaq-ap-interface does before each start of the setup wifi
+  (with restart=False): names the setup wifi, writes the name back to the
+  environment file, and applies the saved name, password and hidden setting
+  to hostapd's file.  With restart=True, hostapd is restarted if anything
+  changed.
 
   A saved value that hostapd could not start with (written by firmware that
   did not check it) is left out, so the setup wifi keeps working."""
@@ -134,13 +136,15 @@ def from_environment(environment_file=None, conf_file=None, machine_id_file=None
     say('No setup wifi settings file ({}); nothing to do.'.format(conf_file or CONF_FILE))
     return False
   changed = read_conf(conf_file) != before
-  if changed:
+  if changed and restart:
     say('Setup wifi settings changed (name {}); restarting it.'.format(read_conf(conf_file).get('ssid')))
     restart_if_running(run)
+  elif changed:
+    say('Setup wifi settings changed (name {}).'.format(read_conf(conf_file).get('ssid')))
   return changed
 
 
 if __name__ == '__main__':
-  if sys.argv[1:] != ['from-environment']:
-    sys.exit('usage: setup_wifi.py from-environment')
-  from_environment()
+  if sys.argv[1:] not in (['from-environment'], ['from-environment', '--no-restart']):
+    sys.exit('usage: setup_wifi.py from-environment [--no-restart]')
+  from_environment(restart=sys.argv[2:] != ['--no-restart'])

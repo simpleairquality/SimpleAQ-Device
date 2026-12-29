@@ -17,11 +17,6 @@ if [ "$_IP" ]; then
   printf "My IP address is %s\n" "$_IP"
 fi
 
-# Name the setup wifi (hostapd, /etc/hostapd/simpleaq.conf) and apply the
-# name, password and hidden setting saved in /etc/environment: see
-# setup_wifi.py.  A failure there must not stop the firewall lines below.
-python3 /simpleaq/setup_wifi.py from-environment || true
-
 # Don't allow any connections we didn't explicitly request.
 iptables-legacy -A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
 iptables-legacy -A INPUT -i wlan0 -j DROP
