@@ -26,8 +26,15 @@ cp files/simpleaq_ble.service "${ROOTFS_DIR}/etc/systemd/system"
 cp files/wifi.nmconnection "${ROOTFS_DIR}/etc/NetworkManager/system-connections/"
 cp files/NetworkManager.conf "${ROOTFS_DIR}/etc/NetworkManager/NetworkManager.conf"
 cp files/chrony.conf "${ROOTFS_DIR}/etc/chrony/chrony.conf"
-cp files/simpleaq-ap.nmconnection "${ROOTFS_DIR}/etc/NetworkManager/system-connections/"
-cp files/ap0-setup.service "${ROOTFS_DIR}/etc/systemd/system"
+# The setup wifi: hostapd on ap0, with dnsmasq for addresses and the
+# simpleaq.setup name.  NetworkManager keeps wlan0 and leaves ap0 alone
+# (NetworkManager.conf).  See setup_wifi.py and issue #121.
+mkdir -p "${ROOTFS_DIR}/etc/hostapd" "${ROOTFS_DIR}/etc/simpleaq-ap"
+cp files/simpleaq-ap.conf "${ROOTFS_DIR}/etc/hostapd/simpleaq.conf"
+cp files/simpleaq-ap-dnsmasq.conf "${ROOTFS_DIR}/etc/simpleaq-ap/dnsmasq.conf"
+cp files/simpleaq-ap-interface "${ROOTFS_DIR}/usr/local/bin/simpleaq-ap-interface"
+cp files/simpleaq-ap.service "${ROOTFS_DIR}/etc/systemd/system"
+cp files/simpleaq-ap-dhcp.service "${ROOTFS_DIR}/etc/systemd/system"
 cp files/wifi-watchdog.sh "${ROOTFS_DIR}/usr/local/bin/wifi-watchdog.sh"
 cp files/wifi-watchdog.service "${ROOTFS_DIR}/etc/systemd/system"
 cp files/wifi-watchdog.timer "${ROOTFS_DIR}/etc/systemd/system"
@@ -47,9 +54,17 @@ on_chroot << EOF
         chmod 644 /etc/systemd/system/simpleaq.service
         systemctl enable simpleaq
 
-        chown root:root /etc/systemd/system/ap0-setup.service
-        chmod 644 /etc/systemd/system/ap0-setup.service
-        systemctl enable ap0-setup
+        chown root:root /etc/hostapd/simpleaq.conf
+        chmod 600 /etc/hostapd/simpleaq.conf
+        chown root:root /etc/simpleaq-ap/dnsmasq.conf
+        chmod 644 /etc/simpleaq-ap/dnsmasq.conf
+        chown root:root /usr/local/bin/simpleaq-ap-interface
+        chmod 755 /usr/local/bin/simpleaq-ap-interface
+        chown root:root /etc/systemd/system/simpleaq-ap.service /etc/systemd/system/simpleaq-ap-dhcp.service
+        chmod 644 /etc/systemd/system/simpleaq-ap.service /etc/systemd/system/simpleaq-ap-dhcp.service
+        systemctl enable simpleaq-ap simpleaq-ap-dhcp
+        # Debian's own hostapd service stays off: simpleaq-ap runs the setup wifi.
+        systemctl mask hostapd.service
 
         chown root:root /etc/systemd/system/hostap_config.service
         chmod 644 /etc/systemd/system/hostap_config.service
@@ -71,9 +86,6 @@ on_chroot << EOF
 
         chown root:root /etc/NetworkManager/system-connections/wifi.nmconnection
         chmod 600 /etc/NetworkManager/system-connections/wifi.nmconnection
-
-        chown root:root /etc/NetworkManager/system-connections/simpleaq-ap.nmconnection
-        chmod 600 /etc/NetworkManager/system-connections/simpleaq-ap.nmconnection
 EOF
 
 # Delete now-unnecessary custom pigen stuff.
@@ -120,21 +132,6 @@ on_chroot << EOF
         systemctl enable gpsd
         adduser gpsd dialout
         adduser gpsd tty
-EOF
-
-# Create NetworkManager dnsmasq shared directory
-mkdir -p "${ROOTFS_DIR}/etc/NetworkManager/dnsmasq-shared.d"
-
-# Add custom DNS entry for simpleaq.setup
-cat > "${ROOTFS_DIR}/etc/NetworkManager/dnsmasq-shared.d/simpleaq.conf" << 'EOF'
-# Resolve simpleaq.setup to the AP gateway
-address=/simpleaq.setup/192.168.4.1
-EOF
-
-# Set permissions
-on_chroot << EOF
-    chown root:root /etc/NetworkManager/dnsmasq-shared.d/simpleaq.conf
-    chmod 644 /etc/NetworkManager/dnsmasq-shared.d/simpleaq.conf
 EOF
 
 # Don't let logs get too big.

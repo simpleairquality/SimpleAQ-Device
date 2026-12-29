@@ -1,0 +1,13 @@
+[Unit]
+Description=SimpleAQ setup wifi (hostapd on ap0)
+After=NetworkManager.service
+Wants=simpleaq-ap-dhcp.service
+
+[Service]
+ExecStartPre=/usr/local/bin/simpleaq-ap-interface
+ExecStart=/usr/sbin/hostapd /etc/hostapd/simpleaq.conf
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

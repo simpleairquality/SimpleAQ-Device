@@ -21,7 +21,7 @@
 #   server-side outage can never cause fleet-wide reboot storms.
 
 WIFI_CONN="Wifi"
-AP_CONN="SimpleAQ-AP"
+AP_SERVICE="simpleaq-ap.service"    # the setup wifi (hostapd on ap0)
 IFACE="wlan0"
 AP_IFACE="ap0"
 
@@ -41,14 +41,12 @@ if [ -z "$SSID" ] || [ "$SSID" = "your_wifi_name" ]; then
 fi
 
 recreate_ap_if_missing() {
-    # Bouncing or reloading wlan0 destroys the virtual ap0 interface.
-    # Recreate it so the configuration AP keeps working.
-    if ! ip link show "$AP_IFACE" &>/dev/null; then
-        logger -t wifi-watchdog "Recreating $AP_IFACE"
-        iw dev "$IFACE" interface add "$AP_IFACE" type __ap 2>/dev/null || true
-        ip link set "$AP_IFACE" up 2>/dev/null || true
-        nmcli device set "$AP_IFACE" managed yes 2>/dev/null || true
-        nmcli connection up "$AP_CONN" 2>/dev/null || true
+    # Bouncing or reloading wlan0 destroys the virtual ap0 interface, and
+    # hostapd with it.  Restart the setup wifi's service, which makes ap0
+    # again before it starts hostapd, so the configuration AP keeps working.
+    if ! ip link show "$AP_IFACE" &>/dev/null || ! systemctl is-active --quiet "$AP_SERVICE"; then
+        logger -t wifi-watchdog "Restarting the setup wifi ($AP_SERVICE)"
+        timeout 90 systemctl restart "$AP_SERVICE" 2>/dev/null || true
     fi
 }
 

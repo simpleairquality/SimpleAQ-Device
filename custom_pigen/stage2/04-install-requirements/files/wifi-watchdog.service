@@ -1,6 +1,6 @@
 [Unit]
 Description=WiFi connectivity watchdog
-After=NetworkManager.service ap0-setup.service
+After=NetworkManager.service simpleaq-ap.service
 Wants=NetworkManager.service
 
 [Service]
