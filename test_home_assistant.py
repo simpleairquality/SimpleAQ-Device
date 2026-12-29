@@ -54,6 +54,8 @@ DRIVER_READINGS = [
     ('SCD4X', 'co2_ppm', 'CO2 (SCD4X)'),
     ('BMP3XX', 'pressure_hPa', 'Pressure (BMP3XX)'),
     ('LPS28', 'pressure_hPa', 'Pressure (LPS28)'),
+    ('LPS22', 'pressure_hPa', 'Pressure (LPS22)'),
+    ('LPS22', 'temperature_C', 'Temperature (LPS22)'),
     ('BME688', 'voc_ohms', 'Gas resistance (BME688)'),
     ('PM25', 'pm2.5_ug_m3', 'PM2.5 (PMSA003I)'),
     ('PM25', 'pm1.0_ug_m3', 'PM1 (PMSA003I)'),
