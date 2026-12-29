@@ -1,4 +1,5 @@
 import os
+import time
 
 from absl import logging
 
@@ -6,11 +7,29 @@ import reading_times
 
 
 class Sensor(object):
-  def __init__(self, remotestorage, localstorage, timesource, log_errors=False, **kwargs):
+  # The same error for the same reading is written at most once in this many
+  # seconds, so a sensor that stays broken doesn't add a row per field every
+  # cycle to local storage (and to InfluxDB, which keeps them).
+  ERROR_REPEAT_S = 600
+
+  def __new__(cls, *args, log_errors=None, **kwargs):
+    # Error rows (_try_write_error) are written only by a sensor made with
+    # log_errors=True, as simpleaq.py makes them.  The drivers call
+    # super().__init__(remotestorage, localstorage, timesource) and don't pass
+    # it on, so from December 2024 until this no error row was ever written.
+    # It is taken here, from the arguments the driver was made with, whatever
+    # its own __init__ passes on.
+    instance = super().__new__(cls)
+    instance.log_errors = bool(log_errors)
+    instance._errors_written = {}
+    return instance
+
+  def __init__(self, remotestorage, localstorage, timesource, log_errors=None, **kwargs):
     self.remotestorage = remotestorage
     self.localstorage = localstorage
     self.timesource = timesource
-    self.log_errors = log_errors
+    if log_errors is not None:
+      self.log_errors = bool(log_errors)
 
   # Even though we never explicitly create rows, InfluxDB assigns a type
   # when a row is first written.  Apparently, sometimes intended float values are incorrectly
@@ -37,7 +56,7 @@ class Sensor(object):
     else:
       error_field = 'message'
 
-    if self.log_errors:
+    if self.log_errors and self._new_error(point, field, error):
       try:
         data_json = self._stamped({
             'point': point,
@@ -48,6 +67,20 @@ class Sensor(object):
         self.localstorage.writejson(data_json);
       except Exception as backup_err:
         logging.error("Error saving data to local disk: " + str(backup_err))
+
+  def _new_error(self, point, field, error):
+    """False if this error for this reading was written less than
+    ERROR_REPEAT_S ago; otherwise True, and the time is remembered."""
+    written = getattr(self, '_errors_written', None)
+    if written is None:
+      written = self._errors_written = {}
+    key = (point, field, str(error))
+    now = time.monotonic()
+    last = written.get(key)
+    if last is not None and now - last < self.ERROR_REPEAT_S:
+      return False
+    written[key] = now
+    return True
 
   def _try_write(self, point, field, value):
     # Always save to disk first.
