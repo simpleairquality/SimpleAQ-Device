@@ -27,6 +27,7 @@ from devices.pcbartists_decibel import PCBArtistsDecibel
 from devices.uartnmeagps import UartNmeaGps
 from devices.scd4x import Scd4x
 from devices.lps28 import Lps28
+from devices.lps22 import Lps22
 
 from localstorage.localdummy import LocalDummy
 from localstorage.localsqlite import LocalSqlite 
@@ -70,6 +71,9 @@ device_map = {
     'pcbartistsdecibel': PCBArtistsDecibel,
     'scd4x': Scd4x,
     'lps28': Lps28,
+    # Adafruit LPS22 (product 4633).  It shares the LPS28's addresses; each
+    # driver claims only its own chip ID.
+    'lps22': Lps22,
 }
 
 priority_devices = ['gps', 'dfrobotgps', 'uartnmeagps']

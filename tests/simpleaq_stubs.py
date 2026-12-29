@@ -22,7 +22,7 @@ _SUBMODULES = [
     'devices.system', 'devices.bme688', 'devices.bmp3xx', 'devices.gps',
     'devices.pm25', 'devices.sen5x', 'devices.sen6x',
     'devices.dfrobot_multigassensor', 'devices.pcbartists_decibel',
-    'devices.uartnmeagps', 'devices.scd4x', 'devices.lps28',
+    'devices.uartnmeagps', 'devices.scd4x', 'devices.lps28', 'devices.lps22',
     'localstorage.localdummy', 'localstorage.localsqlite',
     'remotestorage.dummystorage', 'remotestorage.influxstorage',
     'remotestorage.simpleaqstorage',
