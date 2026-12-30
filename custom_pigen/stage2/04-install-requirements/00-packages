@@ -18,3 +18,5 @@ pi-bluetooth
 python3-dbus
 python3-gi
 python3-cryptography
+hostapd
+dnsmasq-base

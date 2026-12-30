@@ -1,0 +1,11 @@
+[Unit]
+Description=SimpleAQ setup wifi addresses and names (dnsmasq on ap0)
+After=simpleaq-ap.service
+
+[Service]
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/simpleaq-ap/dnsmasq.conf --pid-file=/run/simpleaq-ap-dnsmasq.pid
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

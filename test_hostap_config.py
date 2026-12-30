@@ -197,6 +197,45 @@ class SettingsPageTest(unittest.TestCase):
     self.assertEqual(self.wifi_set, [('Home', 'psk:from-the-site')])
     self.assertEqual((self.stored()['influx_bucket'], self.stored()['influx_token']), ('device-2', 'tok-site'))
 
+  def setup_wifi_written(self, **changes):
+    """The values /update/ writes into hostapd's file for the setup wifi."""
+    conf = os.path.join(self.directory.name, 'simpleaq.conf')
+    with open(conf, 'w') as f:
+      f.write('ssid=SimpleAQ\nwpa_passphrase=SimpleAQ\nignore_broadcast_ssid=0\n')
+    with mock.patch.object(hostap_config.setup_wifi, 'CONF_FILE', conf):
+      self.assertEqual(self.client.post('/update/', data=self.form(**changes)).status_code, 200)
+    calls = [call for call in hostap_config.settings_safety.set_keyfile_lines.call_args_list
+             if call.args[0] == conf]
+    self.assertEqual(len(calls), 1)
+    return calls[0].args[1]
+
+  def test_the_setup_wifi_name_and_password_go_to_hostapd(self):
+    written = self.setup_wifi_written(simpleaq_hostapd_name='Back porch_2',
+                                      simpleaq_hostapd_password='Str0ng!pass#word')
+    self.assertEqual(written, {'ssid': 'Back porch_2', 'wpa_passphrase': 'Str0ng!pass#word',
+                               'ignore_broadcast_ssid': '0'})
+
+  def test_the_hidden_box_hides_the_setup_wifi(self):
+    self.assertEqual(self.setup_wifi_written(simpleaq_hostapd_hide_ssid='1'),
+                     {'ignore_broadcast_ssid': '1'})
+
+  def test_an_unticked_box_shows_it_again(self):
+    self.assertEqual(self.setup_wifi_written(), {'ignore_broadcast_ssid': '0'})
+
+  def test_a_refused_setup_wifi_password_changes_nothing(self):
+    response = self.client.post('/update/', data=self.form(simpleaq_hostapd_password='short'))
+    self.assertEqual(response.status_code, 400)
+    hostap_config.settings_safety.set_keyfile_lines.assert_not_called()
+
+  def test_the_setup_wifi_has_a_log_page(self):
+    with mock.patch.object(hostap_config.subprocess, 'run',
+                           return_value=mock.Mock(stdout=b'hostapd log')) as run:
+      response = self.client.get('/debug/setup-wifi/')
+    self.assertEqual(response.get_data(), b'hostapd log')
+    self.assertEqual(run.call_args.args[0],
+                     ['journalctl', '-u', 'simpleaq-ap.service', '-u', 'simpleaq-ap-dhcp.service'])
+    self.assertIn('href="/debug/setup-wifi/"', self.page())
+
   def test_the_request_log_leaves_out_the_query_string(self):
     with self.assertLogs('werkzeug', level='INFO') as logs:
       import logging

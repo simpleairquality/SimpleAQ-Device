@@ -1,0 +1,65 @@
+#!/bin/bash
+# Gets ap0 ready for hostapd; simpleaq-ap.service runs this before each start.
+#
+# - Makes ap0 on the wifi chip if it isn't there.  Bouncing or reloading
+#   wlan0 (wifi-watchdog.sh) removes it.
+# - Gives it the setup wifi's address.  NetworkManager leaves ap0 alone
+#   (NetworkManager.conf).
+# - Names the setup wifi and applies its saved settings (setup_wifi.py).
+# - Puts the setup wifi on the home wifi's channel when wlan0 is connected
+#   (see 90-simpleaq-ap-channel).
+# - Lets phones on the setup wifi through to the home wifi, as
+#   NetworkManager's shared mode did: forwarding, masquerading, and the same
+#   forwarding rules.
+
+set -u
+
+IFACE=wlan0
+AP_IFACE=ap0
+ADDRESS=192.168.4.1/24
+SUBNET=192.168.4.0/24
+CONF=/etc/hostapd/simpleaq.conf
+
+# Wait for NetworkManager to have wlan0 before adding ap0 beside it.
+for _ in $(seq 1 60); do
+    nmcli -t -f DEVICE device status 2>/dev/null | grep -qx "$IFACE" && break
+    sleep 1
+done
+
+if ! ip link show "$AP_IFACE" &>/dev/null; then
+    iw dev "$IFACE" interface add "$AP_IFACE" type __ap || exit 1
+fi
+ip addr replace "$ADDRESS" dev "$AP_IFACE"
+
+# Name the setup wifi and apply the name, password and hidden setting saved
+# in /etc/environment (setup_wifi.py) before hostapd reads its file.  This
+# was in rc.local, whose restart at first boot (a new name) killed this
+# service while it was still starting.  A failure must not stop hostapd.
+python3 /simpleaq/setup_wifi.py from-environment --no-restart || true
+
+# Only a connected wlan0 has a channel worth following: an idle one reports
+# whatever channel it last scanned, which put the setup wifi on channel 1
+# instead of its default.
+if iw dev "$IFACE" link 2>/dev/null | grep -q '^Connected to'; then
+    CHANNEL=$(iw dev "$IFACE" info 2>/dev/null | awk '/channel/ {print $2; exit}')
+    if [[ "$CHANNEL" =~ ^[0-9]+$ ]] && [ "$CHANNEL" -ge 1 ] && [ "$CHANNEL" -le 14 ]; then
+        sed -i "s/^channel=.*/channel=$CHANNEL/" "$CONF"
+    fi
+fi
+
+sysctl -q -w net.ipv4.ip_forward=1
+
+# Adds a rule once (the service restarts often).
+rule() {
+    local table=$1
+    shift
+    iptables-legacy -t "$table" -C "$@" 2>/dev/null || iptables-legacy -t "$table" -A "$@"
+}
+rule nat POSTROUTING -s "$SUBNET" ! -d "$SUBNET" -j MASQUERADE
+rule filter FORWARD -d "$SUBNET" -o "$AP_IFACE" -m state --state ESTABLISHED,RELATED -j ACCEPT
+rule filter FORWARD -s "$SUBNET" -i "$AP_IFACE" -j ACCEPT
+rule filter FORWARD -i "$AP_IFACE" -o "$AP_IFACE" -j ACCEPT
+rule filter FORWARD -o "$AP_IFACE" -j REJECT
+rule filter FORWARD -i "$AP_IFACE" -j REJECT
+
+exit 0

@@ -73,33 +73,22 @@ class TestSimpleaqDiagnostics(unittest.TestCase):
 
 
 class TestRestartSetupWifi(unittest.TestCase):
-  """After new settings, the setup wifi is restarted if it's on (down, then up)."""
+  """After new settings, the setup wifi (hostapd, simpleaq-ap.service) is
+  restarted if it's on, and left off if it's off: systemctl try-restart."""
 
   def setUp(self):
     self.simpleaq = import_simpleaq()
 
-  def run_with(self, active, down_returncode=0):
-    def run(command, **kwargs):
-      if command[:2] == ['nmcli', '-t']:
-        return completed(active)
-      if command[:3] == ['nmcli', 'connection', 'down']:
-        return completed(returncode=down_returncode)
-      return completed()
-    with mock.patch.object(self.simpleaq.subprocess, 'run', side_effect=run) as mocked:
+  def test_hostapd_is_restarted_only_if_it_is_running(self):
+    with mock.patch.object(self.simpleaq.subprocess, 'run', return_value=completed()) as mocked:
       self.simpleaq.restart_setup_wifi()
-    return [call.args[0] for call in mocked.call_args_list]
+    self.assertEqual([call.args[0] for call in mocked.call_args_list],
+                     [['systemctl', 'try-restart', 'simpleaq-ap.service']])
 
-  def test_the_setup_wifi_is_restarted_when_it_is_on(self):
-    commands = self.run_with('Wifi\nSimpleAQ-AP\nlo\n')
-    self.assertEqual(commands[1:], [['nmcli', 'connection', 'down', 'SimpleAQ-AP'],
-                                    ['nmcli', 'connection', 'up', 'SimpleAQ-AP']])
-
-  def test_nothing_is_done_when_it_is_off(self):
-    self.assertEqual(len(self.run_with('Wifi\nlo\n')), 1)
-
-  def test_it_is_not_brought_up_if_taking_it_down_failed(self):
-    commands = self.run_with('SimpleAQ-AP\n', down_returncode=10)
-    self.assertNotIn(['nmcli', 'connection', 'up', 'SimpleAQ-AP'], commands)
+  def test_networkmanager_is_not_asked_about_the_setup_wifi(self):
+    with mock.patch.object(self.simpleaq.subprocess, 'run', return_value=completed()) as mocked:
+      self.simpleaq.restart_setup_wifi()
+    self.assertFalse([call for call in mocked.call_args_list if call.args[0][0] == 'nmcli'])
 
 
 if __name__ == '__main__':

@@ -11,6 +11,7 @@ from localstorage.localsqlite import LocalSqlite
 import netifaces as ni
 
 import settings_safety
+import setup_wifi
 from wifi_settings import get_psk, set_wifi_credentials
 
 app = Flask(__name__)
@@ -276,28 +277,13 @@ def update():
       params.get('simpleaq_hostapd_hide_ssid', '0'),
       quote_mode='never')
 
-  # Update hostapd settings if requested.  It will be rebooted by SimpleAQ services.
-  nm_connection_file = '/etc/NetworkManager/system-connections/simpleaq-ap.nmconnection'
-
-  # The values were checked above; they are written as they are, with no shell.
-  ap_values = {}
-  if params.get('simpleaq_hostapd_name'):
-    ap_values['ssid'] = params.get('simpleaq_hostapd_name')
-  if params.get('simpleaq_hostapd_password') is not None:
-    ap_values['psk'] = params.get('simpleaq_hostapd_password')
-  if ap_values:
-    settings_safety.set_keyfile_lines(nm_connection_file, ap_values)
-
-  # Handle hidden SSID (0 = visible, 1 = hidden)
-  hide_ssid = params.get('simpleaq_hostapd_hide_ssid', '0')
-  if hide_ssid == '1':
-    # Set to hidden=true or add if doesn't exist
-    os.system(r'grep -q "^hidden=" {} && sed -i "s/^hidden=.*/hidden=true/" {} || sed -i "/^\[wifi\]/a hidden=true" {}'.format(
-        nm_connection_file, nm_connection_file, nm_connection_file
-    ))
-  else:
-    # Set to hidden=false
-    os.system(r'sed -i "s/^hidden=.*/hidden=false/" {}'.format(nm_connection_file))
+  # The setup wifi (hostapd: see setup_wifi.py).  The values were checked
+  # above; they are written as they are, with no shell.  hostapd restarts
+  # with them when SimpleAQ restarts its services (simpleaq.py).
+  setup_wifi.write_settings(
+      name=params.get('simpleaq_hostapd_name'),
+      password=params.get('simpleaq_hostapd_password'),
+      hidden=params.get('simpleaq_hostapd_hide_ssid', '0'))
 
   # Schedule a Reboot.
   with open(os.getenv('reboot_status_file'), 'a'):
@@ -346,6 +332,16 @@ def networkmanager():
 @app.route('/debug/hostap/')
 def hostap():
   result = subprocess.run(['journalctl', '-u', 'hostap_config.service'], stdout=subprocess.PIPE)
+  response = make_response(result.stdout, 200)
+  response.mimetype = 'text/plain'
+  return response
+
+@app.route('/debug/setup-wifi/')
+def setup_wifi_log():
+  """The setup wifi's hostapd and dnsmasq (they ran inside NetworkManager
+  and wpa_supplicant before; see setup_wifi.py)."""
+  result = subprocess.run(['journalctl', '-u', setup_wifi.SERVICE, '-u', 'simpleaq-ap-dhcp.service'],
+                          stdout=subprocess.PIPE)
   response = make_response(result.stdout, 200)
   response.mimetype = 'text/plain'
   return response

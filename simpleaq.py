@@ -179,15 +179,12 @@ def _collect_diagnostic_logs():
   }
 
 
-SETUP_WIFI = 'SimpleAQ-AP'
+SETUP_WIFI_SERVICE = 'simpleaq-ap.service'   # hostapd on ap0: see setup_wifi.py
 
 
 def restart_setup_wifi():
   """Restart the setup wifi if it's on, so it picks up reloaded settings."""
-  active = _output(['nmcli', '-t', '-f', 'NAME', 'connection', 'show', '--active']).splitlines()
-  if SETUP_WIFI in active:
-    if subprocess.run(['nmcli', 'connection', 'down', SETUP_WIFI]).returncode == 0:
-      subprocess.run(['nmcli', 'connection', 'up', SETUP_WIFI])
+  subprocess.run(['systemctl', 'try-restart', SETUP_WIFI_SERVICE])
 
 
 def next_cycle_start(previous_start, interval, now):
